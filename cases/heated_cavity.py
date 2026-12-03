@@ -19,6 +19,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from nuclear_cfd import BoxBC, Grid, Solver  # noqa: E402
+from nuclear_cfd.monitor import ConvergenceMonitor  # noqa: E402
 from nuclear_cfd.reference_data import DE_VAHL_DAVIS_NU  # noqa: E402
 
 
@@ -29,10 +30,12 @@ def hot_wall_nusselt(s: Solver, Tw: float = 0.5) -> float:
     return float(-dTdx.mean())
 
 
-def run(ra: float, n: int, pr: float = 0.71, t_end: float = 1.0) -> Solver:
+def run(ra: float, n: int, pr: float = 0.71, t_end: float = 1.0, monitor=None) -> Solver:
     bc = BoxBC(T_left=0.5, T_right=-0.5)
     s = Solver(Grid(n, n), nu=pr, alpha=1.0, buoyancy=ra * pr, bc=bc)
-    s.run(t_end, steady_tol=1e-3)
+    s.run(t_end, steady_tol=1e-3, callback=monitor)
+    if monitor is not None:
+        monitor.close()
     return s
 
 
@@ -41,8 +44,10 @@ def main() -> None:
     ap.add_argument("--ra", type=float, default=1e4)
     ap.add_argument("--n", type=int, default=64)
     ap.add_argument("--out", default="results")
+    ap.add_argument("--monitor", action="store_true", help="log de resíduos e curva de convergência")
     a = ap.parse_args()
-    s = run(a.ra, a.n)
+    mon = ConvergenceMonitor(f"cavity_Ra{a.ra:.0e}_n{a.n}", a.out, every=1000) if a.monitor else None
+    s = run(a.ra, a.n, monitor=mon)
     nu = hot_wall_nusselt(s)
     ref = DE_VAHL_DAVIS_NU.get(a.ra)
     print(f"Ra = {a.ra:.0e}, malha {a.n}x{a.n}, t = {s.t:.3f}")

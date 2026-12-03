@@ -28,6 +28,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.special import j0
 
+from .geometry import TankGeometry
 from .grid import Grid
 from .solver import Solver
 
@@ -62,10 +63,7 @@ class ModeratorCase:
     inlet: np.ndarray
     outlet: np.ndarray
     power: float  # potência total adimensional (= vazão, pois T*_saída = 1)
-
-
-def _disk(xc, yc, x0, y0, r):
-    return (xc - x0) ** 2 + (yc - y0) ** 2 <= r**2
+    geometry: TankGeometry | None = None
 
 
 def build_moderator(cfg: ModeratorConfig | None = None) -> ModeratorCase:
@@ -84,32 +82,23 @@ def build_moderator(cfg: ModeratorConfig | None = None) -> ModeratorCase:
     r = np.hypot(x, y)
     A = g.cell_area
 
-    tank = r <= 1.0
-    # canais: rede quadrada dentro do núcleo
-    channels = np.zeros_like(tank)
-    p = cfg.channel_pitch
-    k = int(np.ceil(cfg.core_radius / p))
-    for i in range(-k, k + 1):
-        for j in range(-k, k + 1):
-            cx, cy = (i + 0.5) * p, (j + 0.5) * p
-            if np.hypot(cx, cy) + cfg.channel_radius <= cfg.core_radius:
-                channels |= _disk(x, y, cx, cy, cfg.channel_radius)
+    geo = TankGeometry.phwr_like(
+        cfg.core_radius, cfg.channel_pitch, cfg.channel_radius, cfg.nozzle_width,
+        cfg.nozzle_angle_deg, cfg.jet_angle_deg, cfg.outlet_radius,
+    )
+    tank = geo.tank_mask(x, y)
+    channels = geo.channel_mask(x, y)
     fluid = tank & ~channels
 
     s.solid = ~fluid  # exterior e canais: velocidade nula
     s.insulated = ~tank  # exterior: fora do domínio térmico (parede adiabática)
 
-    # bocais de injeção e saída
-    th = np.deg2rad(cfg.nozzle_angle_deg)
-    rn = 1.0 - 0.6 * cfg.nozzle_width - g.dx
-    hw = 0.5 * cfg.nozzle_width
-    inlets = []
-    for sign in (+1, -1):  # direito (+x) e esquerdo (-x), simétricos
-        cx, cy = sign * rn * np.cos(th), rn * np.sin(th)
-        inlets.append((_disk(x, y, cx, cy, hw) & fluid, sign))
-    ro = 1.0 - cfg.outlet_radius - g.dx
-    outlet = _disk(x, y, 0.0, -ro, cfg.outlet_radius) & fluid
+    # bocais de injeção e saída (células cujo centro cai na região)
+    inlets = [(nz.region.contains(x, y) & fluid, nz.direction) for nz in geo.inlets]
+    outlet = geo.outlet.contains(x, y) & fluid
     inlet = inlets[0][0] | inlets[1][0]
+    if any(m.sum() == 0 for m, _ in inlets) or outlet.sum() == 0:
+        raise ValueError("Malha grossa demais: bocal ou saída sem células.")
 
     q_in = cfg.nozzle_width * 1.0  # vazão por bocal (U_j = 1)
     q_total = 2 * q_in
@@ -118,13 +107,8 @@ def build_moderator(cfg: ModeratorConfig | None = None) -> ModeratorCase:
     s.s[outlet] = -q_total / (outlet.sum() * A)
     s.T_in = 0.0
 
-    # velocidade-alvo nos bocais: jato tangente (para cima) ou com ângulo dado
-    ja = np.deg2rad(cfg.jet_angle_deg)
-    for m, sign in inlets:
-        # ja medido a partir da horizontal apontando para dentro do tanque;
-        # o bocal esquerdo é o espelho do direito
-        ux = -sign * np.cos(ja)
-        uy = np.sin(ja)
+    # velocidade-alvo nos bocais (penalização de Brinkman)
+    for m, (ux, uy) in inlets:
         mu = (m[:-1, :] | m[1:, :]).astype(float)
         mv = (m[:, :-1] | m[:, 1:]).astype(float)
         s.chi_u_extra = np.maximum(s.chi_u_extra, mu)
@@ -139,7 +123,7 @@ def build_moderator(cfg: ModeratorConfig | None = None) -> ModeratorCase:
     s.q[channels] = cfg.channel_fraction * power / (channels.sum() * A)
 
     s.finalize()
-    return ModeratorCase(s, cfg, fluid, channels, inlet, outlet, power)
+    return ModeratorCase(s, cfg, fluid, channels, inlet, outlet, power, geo)
 
 
 def summary(case: ModeratorCase) -> dict:

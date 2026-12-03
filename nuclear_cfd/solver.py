@@ -51,7 +51,15 @@ class Diagnostics:
     q_outflow: list = field(default_factory=list)
     q_walls: list = field(default_factory=list)
     max_div: list = field(default_factory=list)
-    residual: list = field(default_factory=list)
+    residual: list = field(default_factory=list)  # max |dT/dt|
+    # resíduos RMS de taxa de variação (para o monitor de convergência)
+    res_u: list = field(default_factory=list)
+    res_v: list = field(default_factory=list)
+    res_T: list = field(default_factory=list)
+
+
+def _rms(a: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(a**2))) if a.size else 0.0
 
 
 class Solver:
@@ -96,7 +104,7 @@ class Solver:
         self.u_target = np.zeros((g.nx - 1, g.ny))
         self.v_target = np.zeros((g.nx, g.ny - 1))
 
-        self.poisson = PoissonSolver(grid)
+        self.poisson: PoissonSolver | None = None
         self.diag = Diagnostics()
         self._ready = False
 
@@ -109,6 +117,10 @@ class Solver:
         # qualquer célula vizinha for sólida.
         self.chi_u = (solid[:-1, :] | solid[1:, :]).astype(float)
         self.chi_v = (solid[:, :-1] | solid[:, 1:]).astype(float)
+        # Faces fechadas (paredes em escada): fluxo de massa exatamente nulo
+        self.open_u = self.chi_u == 0
+        self.open_v = self.chi_v == 0
+        self.poisson = PoissonSolver(g, self.open_u, self.open_v)
         # Máscaras de faces para a energia (inclui faces de contorno da caixa)
         ins = self.insulated
         mx = np.ones((g.nx + 1, g.ny))
@@ -214,9 +226,12 @@ class Solver:
         # ------------------------------------------------------------ energia
         Tn = self._energy_step(dt, gam)
 
+        u_old = u[1:nx, 1:ny + 1].copy()
+        v_old = v[1:nx + 1, 1:ny].copy()
+
         # ------------------------------------------------------------ projeção
-        u[1:nx, 1:ny + 1] = F
-        v[1:nx + 1, 1:ny] = G
+        u[1:nx, 1:ny + 1] = F * self.open_u
+        v[1:nx + 1, 1:ny] = G * self.open_v
         self.apply_velocity_bc()
         div = (u[1:, 1:-1] - u[:-1, 1:-1]) / dx + (v[1:-1, 1:] - v[1:-1, :-1]) / dy
         phi = self.poisson.solve((div - self.s) / dt)
@@ -225,9 +240,16 @@ class Solver:
         p[0, :], p[-1, :], p[:, 0], p[:, -1] = p[1, :], p[-2, :], p[:, 1], p[:, -2]
         u[1:nx, 1:ny + 1] -= dt * (p[2:nx + 1, 1:ny + 1] - p[1:nx, 1:ny + 1]) / dx
         v[1:nx + 1, 1:ny] -= dt * (p[1:nx + 1, 2:ny + 1] - p[1:nx + 1, 1:ny]) / dy
+        u[1:nx, 1:ny + 1] *= self.open_u
+        v[1:nx + 1, 1:ny] *= self.open_v
         self.apply_velocity_bc()
 
         res = np.abs(Tn - T[1:-1, 1:-1]).max() / dt
+        ok = ~self.insulated
+        d_ = self.diag
+        d_.res_u.append(_rms((u[1:nx, 1:ny + 1] - u_old)[self.open_u]) / dt)
+        d_.res_v.append(_rms((v[1:nx + 1, 1:ny] - v_old)[self.open_v]) / dt)
+        d_.res_T.append(_rms((Tn - T[1:-1, 1:-1])[ok]) / dt)
         T[1:-1, 1:-1] = Tn
         self.t += dt
         d = self.diag
@@ -294,12 +316,16 @@ class Solver:
         steady_tol: float | None = None,
         report_every: int = 0,
         max_steps: int = 10_000_000,
+        callback=None,
     ) -> None:
+        """Avança até ``t_end``. ``callback(solver)`` é chamado após cada passo."""
         n = 0
         while self.t < t_end - 1e-12 and n < max_steps:
             dt = min(self.compute_dt(), t_end - self.t)
             self.step(dt)
             n += 1
+            if callback is not None:
+                callback(self)
             if report_every and n % report_every == 0:
                 print(
                     f"passo {n:7d}  t = {self.t:9.4f}  dt = {dt:.2e}  "

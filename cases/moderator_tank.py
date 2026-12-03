@@ -1,9 +1,18 @@
 """Proposta 1: tanque moderador de PHWR em 2D (laminar, Boussinesq).
 
+Fluxo de execução:
+    1. gera o domínio e a malha (cut-cells), mostra figuras, estatísticas e
+       métricas de qualidade;
+    2. pede a APROVAÇÃO do usuário ([s]im / [N]ão / [r]emalhar);
+    3. simula, mostrando o log de resíduos e a curva de convergência;
+    4. grava as figuras de resultado.
+
 Exemplos:
     python cases/moderator_tank.py --ri 1.0
-    python cases/moderator_tank.py --sweep            # Ri = 0,1 / 1 / 10
-    python cases/moderator_tank.py --grid-study       # malhas 96 / 128 / 160
+    python cases/moderator_tank.py --mesh-only --n 96   # só a malha
+    python cases/moderator_tank.py --ri 1 --live        # curva ao vivo (com tela)
+    python cases/moderator_tank.py --sweep --yes        # Ri = 0,1 / 1 / 10, sem perguntar
+    python cases/moderator_tank.py --grid-study --yes   # malhas 96 / 128 / 160
 
 ATENÇÃO: Re e Ra reais de um moderador de PHWR são várias ordens de grandeza
 maiores e o escoamento é turbulento e 3D. Este caso é qualitativo: mostra os
@@ -20,29 +29,44 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from nuclear_cfd.mesh import approve_mesh, build_cut_cells, plot_mesh_report  # noqa: E402
 from nuclear_cfd.moderator import ModeratorConfig, build_moderator, summary  # noqa: E402
+from nuclear_cfd.monitor import ConvergenceMonitor  # noqa: E402
 
 
-def simulate(cfg: ModeratorConfig, t_end: float, verbose: bool = True):
+def mesh_step(cfg: ModeratorConfig, out: pathlib.Path, show: bool):
+    """Gera a malha com resolução ``n`` e as 3 figuras do relatório."""
+
+    def build(n: int):
+        cfg.n = n
+        case = build_moderator(cfg)
+        rep = build_cut_cells(case.solver.g, case.geometry)
+        plot_mesh_report(rep, out, prefix=f"mesh_n{n}", show=show)
+        return rep
+
+    return build
+
+
+def simulate(cfg: ModeratorConfig, t_end: float, verbose: bool = True, monitor=None):
     case = build_moderator(cfg)
     s = case.solver
     hist_t, hist_tmax, hist_tout = [], [], []
     w = np.where(case.outlet, -s.s, 0.0)
     chunk = t_end / 200
     while s.t < t_end - 1e-9:
-        s.run(min(s.t + chunk, t_end))
+        s.run(min(s.t + chunk, t_end), callback=monitor)
         T = s.T[1:-1, 1:-1]
         hist_t.append(s.t)
         hist_tmax.append(T[case.fluid].max())
         hist_tout.append((T * w).sum() / w.sum())
-        if verbose and len(hist_t) % 20 == 0:
+        if verbose and monitor is None and len(hist_t) % 20 == 0:
             print(f"  t = {s.t:7.1f}  T*max = {hist_tmax[-1]:.3f}  T*saida = {hist_tout[-1]:.3f}")
+    if monitor is not None:
+        monitor.close()
     return case, np.array(hist_t), np.array(hist_tmax), np.array(hist_tout)
 
 
 def plot(case, ht, htmax, htout, fname: pathlib.Path, title: str) -> None:
-    import matplotlib
-    matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     s = case.solver
@@ -96,9 +120,28 @@ def main() -> None:
     ap.add_argument("--sweep", action="store_true", help="roda Ri = 0,1, 1 e 10")
     ap.add_argument("--grid-study", action="store_true", help="roda malhas 96, 128, 160")
     ap.add_argument("--out", default="results")
+    ap.add_argument("--yes", action="store_true", help="aprova domínio e malha sem perguntar")
+    ap.add_argument("--mesh-only", action="store_true", help="gera só a malha e o relatório")
+    ap.add_argument("--live", action="store_true", help="mostra figuras e curva de convergência em janela")
+    ap.add_argument("--log-every", type=int, default=500, help="passos entre linhas do log de resíduos")
     a = ap.parse_args()
     out = pathlib.Path(a.out)
     out.mkdir(exist_ok=True)
+    if not a.live:
+        import matplotlib
+        matplotlib.use("Agg")
+
+    # 1-2) domínio, malha, métricas e aprovação do usuário
+    print("=" * 60)
+    print("ETAPA 1: domínio e malha")
+    print("=" * 60)
+    base = ModeratorConfig(n=a.n, re=a.re, pr=a.pr, ri=a.ri)
+    n_ok, _ = approve_mesh(mesh_step(base, out, a.live), a.n, auto_yes=a.yes or a.mesh_only)
+    if a.mesh_only:
+        return
+    if n_ok is None:
+        sys.exit(1)
+    a.n = n_ok
 
     if a.sweep:
         runs = [dict(ri=ri, n=a.n) for ri in (0.1, 1.0, 10.0)]
@@ -110,8 +153,13 @@ def main() -> None:
     results = []
     for r in runs:
         cfg = ModeratorConfig(n=r["n"], re=a.re, pr=a.pr, ri=r["ri"])
-        print(f"Re = {cfg.re:g}, Pr = {cfg.pr:g}, Ri = {cfg.ri:g}, malha {cfg.n}x{cfg.n}")
-        case, ht, htmax, htout = simulate(cfg, a.t_end)
+        print("=" * 60)
+        print(f"ETAPA 2: simulação  Re = {cfg.re:g}, Pr = {cfg.pr:g}, Ri = {cfg.ri:g}, malha {cfg.n}x{cfg.n}")
+        print("=" * 60)
+        mon = ConvergenceMonitor(f"moderator_Ri{cfg.ri:g}_n{cfg.n}", out, every=a.log_every,
+                                 plot_every=5 * a.log_every, live=a.live)
+        case, ht, htmax, htout = simulate(cfg, a.t_end, monitor=mon)
+        print("ETAPA 3: resultados")
         res = summary(case)
         # médias na janela final (o escoamento pode ser não-estacionário)
         k = max(1, len(ht) // 5)

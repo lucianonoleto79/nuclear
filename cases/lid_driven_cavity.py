@@ -13,12 +13,15 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from nuclear_cfd import BoxBC, Grid, Solver  # noqa: E402
+from nuclear_cfd.monitor import ConvergenceMonitor  # noqa: E402
 from nuclear_cfd.reference_data import GHIA_U, GHIA_Y  # noqa: E402
 
 
-def run(re: float, n: int, t_end: float = 60.0) -> tuple[Solver, np.ndarray, np.ndarray]:
+def run(re: float, n: int, t_end: float = 60.0, monitor=None) -> tuple[Solver, np.ndarray, np.ndarray]:
     s = Solver(Grid(n, n), nu=1.0 / re, alpha=1.0 / re, bc=BoxBC(u_top=1.0))
-    s.run(t_end, steady_tol=1e-5)
+    s.run(t_end, steady_tol=1e-5, callback=monitor)
+    if monitor is not None:
+        monitor.close()
     # u na face x = 0.5 (n par): coluna de faces i = n/2
     y = np.concatenate([[0.0], (np.arange(n) + 0.5) / n, [1.0]])
     u = np.concatenate([[0.0], s.u[n // 2, 1:-1], [1.0]])
@@ -30,8 +33,10 @@ def main() -> None:
     ap.add_argument("--re", type=int, default=100, choices=sorted(GHIA_U))
     ap.add_argument("--n", type=int, default=64)
     ap.add_argument("--out", default="results")
+    ap.add_argument("--monitor", action="store_true", help="log de resíduos e curva de convergência")
     a = ap.parse_args()
-    s, y, u = run(a.re, a.n)
+    mon = ConvergenceMonitor(f"lid_Re{a.re}_n{a.n}", a.out, every=500) if a.monitor else None
+    s, y, u = run(a.re, a.n, monitor=mon)
     ref = GHIA_U[a.re]
     err = np.abs(np.interp(GHIA_Y, y, u) - ref).max()
     print(f"Re = {a.re}, malha {a.n}x{a.n}, t = {s.t:.1f}")
