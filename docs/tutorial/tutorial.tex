@@ -11,6 +11,7 @@
 \usepackage{xcolor}
 \usepackage{listings}
 \usepackage[hidelinks]{hyperref}
+\sloppy
 
 \graphicspath{{../../results/}}
 
@@ -351,9 +352,9 @@ fracionado não incremental~\cite{chorin1968} tem quatro etapas por passo:
       acrescenta um erro de separação de 1ª ordem em $\Delta t$.
 \item \textbf{$\Delta t$:} o menor entre o limite de CFL (0,4--0,5) e o limite da
       difusão explícita,
-      $\Delta t \le 0{,}4\,/\,[\max(\nu,\alpha)\,(\Delta x^{-2}+\Delta y^{-2})]$.
-      O parâmetro híbrido é o menor valor estável~\cite{griebel1998},
-      $\gamma = \min(1,\,1{,}2\max(|u|\Delta t/\Delta x,\,|v|\Delta t/\Delta y))$.
+      \[\Delta t \le \frac{0{,}4}{\max(\nu,\alpha)\,(\Delta x^{-2}+\Delta y^{-2})}.\]
+      O parâmetro híbrido é o menor valor estável~\cite{griebel1998}:
+      \[\gamma = \min\!\left(1,\;1{,}2\max\!\left(\frac{|u|\Delta t}{\Delta x},\frac{|v|\Delta t}{\Delta y}\right)\right).\]
 \item \textbf{Espaço:} entre 1ª e 2ª ordem, por causa da difusão numérica do termo
       \emph{donor-cell}. Na cavidade com tampa a Re = 400, o erro cai de 0,038
       ($96^2$) para 0,028 ($128^2$).
@@ -526,14 +527,20 @@ vivo com \texttt{--live}).
 \begin{figure}[H]\centering
 \includegraphics[width=0.49\textwidth]{cavity_Ra1e+05_n64_convergence.png}\hfill
 \includegraphics[width=0.49\textwidth]{moderator_Ri1_n128_convergence.png}
-\caption{Curvas de convergência: cavidade aquecida (converge para regime
-permanente) e moderador com Ri = 1.}
+\caption{Curvas de convergência. Esquerda: cavidade aquecida, que converge para
+regime permanente (resíduos caem seis ordens). Direita: moderador com Ri = 1, em
+que os resíduos de momento estabilizam num patamar oscilante e a continuidade
+fica em cerca de $10^{-11}$.}
 \end{figure}
 
 \subsection{Etapa 4 --- resultados}
 \begin{lstlisting}
-python cases/moderator_tank.py --sweep --yes      # Ri = 0,1, 1 e 10
+python cases/moderator_tank.py --ri 0.1 --t-end 150 --yes
+python cases/moderator_tank.py --ri 1   --t-end 600 --yes
+python cases/moderator_tank.py --ri 10  --t-end 600 --yes
 \end{lstlisting}
+(\texttt{--sweep} roda os três valores de Ri com o mesmo \texttt{--t-end}; para Ri
+$\geq$ 1 use $t^*\approx600$, como explicado abaixo.)
 
 \begin{figure}[H]\centering
 \includegraphics[width=\textwidth]{moderator_Ri0.1_n128.png}\\
@@ -544,6 +551,33 @@ de saída (direita) para Ri = 0,1, 1 e 10.}
 \end{figure}
 
 \input{resultados.tex}
+
+\paragraph{Interpretação.}
+\begin{itemize}
+\item \textbf{Ri = 0,1 (convecção forçada).} Os jatos sobem pela parede, se
+  encontram no topo e descem pelo centro, contra o empuxo. O escoamento fica
+  estacionário, e o fluido mais quente ($T^*_{\max}\approx1{,}7$) se acumula
+  na região central inferior, perto da saída.
+\item \textbf{Ri = 1 e Ri = 10 (convecção mista e natural).} O empuxo vence os
+  jatos: a água fria injetada, mais densa, não chega ao topo e recircula na
+  metade inferior. Acima de $y\approx0{,}25R$ forma-se uma \textbf{camada quente
+  estavelmente estratificada}, que só troca calor com o restante do tanque por
+  difusão e por arrasto lento na interface. Por isso: (i)~o transiente térmico é
+  longo (cerca de $t^*\approx400$--$600$, contra cerca de 50 em Ri = 0,1);
+  (ii)~a temperatura máxima é cerca de 4,5 vezes maior ($T^*_{\max}\approx7{,}8$);
+  (iii)~o escoamento oscila (resíduos de momento num patamar de cerca de
+  $10^{-2}$). Em Ri = 10 o valor ainda sobe devagar em $t^*=600$; a ``oscilação''
+  da tabela inclui essa deriva.
+\item \textbf{Consequência de projeto (qualitativa).} A margem de subresfriamento
+  local depende de qual mecanismo domina. Quando o empuxo vence, o ponto quente
+  migra para o topo do tanque e fica muito acima da temperatura de saída. Por isso
+  a temperatura de saída sozinha não basta para avaliar o moderador.
+\item \textbf{Conservação.} Em todos os casos a $T^*$ de saída tende a 1 e o
+  desbalanço de energia por passo é menor que $10^{-9}$ da potência.
+\end{itemize}
+Lembre que Re = 200 é várias ordens de grandeza menor que o real. Num moderador
+turbulento, a mistura turbulenta reduziria muito a estratificação e os picos de
+temperatura. As conclusões aqui são sobre mecanismos, não sobre valores.
 
 %======================================================================
 \section{Criando um caso novo}

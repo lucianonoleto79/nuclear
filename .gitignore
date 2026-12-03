@@ -6,3 +6,4 @@ docs/tutorial/*.aux
 docs/tutorial/*.log
 docs/tutorial/*.toc
 docs/tutorial/*.out
+results/moderator_*_residuals.csv

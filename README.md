@@ -140,7 +140,26 @@ a 1 são as poucas cut-cells côncavas em volta dos canais.
 
 ### Resultados
 
-RESULTADOS_MODERADOR
+Malha 128×128, Re = 200, Pr = 3. Os valores são médias nos últimos 20% de cada
+simulação; a tabela completa está em `results/moderator_results.json`.
+
+| Ri | t* final | T*máx | T* saída | desbalanço de energia / P |
+|---|---|---|---|---|
+| 0,1 | 150 | 1,71 (estacionário) | 1,000 | 1,8e-12 |
+| 1 | 600 | 7,80 (± 0,05) | 0,999 | 3,9e-10 |
+| 10 | 600 | 7,85 (ainda subindo devagar) | 0,994 | 3,4e-10 |
+
+* **Ri = 0,1 (jatos dominam):** os jatos sobem pela parede, se encontram no
+  topo e descem pelo centro. O escoamento é estacionário e o fluido mais quente
+  fica embaixo, no centro, perto da saída.
+* **Ri = 1 e 10 (o empuxo domina):** a água fria injetada não chega ao topo.
+  Forma-se uma camada quente estratificada na parte de cima do tanque, o
+  escoamento oscila e o transiente térmico é longo (t* ≈ 400–600). A T*máx fica
+  ~4,5× maior que em Ri = 0,1.
+* Em todos os casos a T* de saída tende a 1, como exige o balanço de energia.
+
+Figuras: `results/moderator_Ri{0.1,1,10}_n128.png`. Curvas de convergência:
+`results/moderator_Ri*_n128_convergence.png`.
 
 **Limitações (importante):** os valores reais de Re e Ra de um moderador de
 PHWR são ordens de grandeza maiores e o escoamento é turbulento e 3D; a
