@@ -1,0 +1,653 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\sloppy
+
+\graphicspath{{../../results/}}
+
+\definecolor{cinza}{gray}{0.95}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{cinza},
+  frame=single, rulecolor=\color{gray},
+  breaklines=true, columns=fullflexible,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {ã}{{\~a}}1 {õ}{{\~o}}1 {ç}{{\c{c}}}1 {â}{{\^a}}1 {ê}{{\^e}}1
+           {Á}{{\'A}}1 {É}{{\'E}}1 {Ç}{{\c{C}}}1 {Ã}{{\~A}}1 {ô}{{\^o}}1
+}
+
+\title{\textbf{nuclear\_cfd}\\[4pt]
+\large Tutorial de um código CFD 2D didático para termo-hidráulica nuclear:\\
+o tanque moderador de um PHWR}
+\author{Repositório \texttt{lucianonoleto79/nuclear}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Este tutorial explica como instalar, verificar e usar o \texttt{nuclear\_cfd}, um
+código de dinâmica dos fluidos computacional (CFD) bidimensional escrito em Python
+(NumPy/SciPy). O caso principal é uma versão 2D, laminar e \emph{qualitativa} do
+tanque moderador de um reator de água pesada pressurizada (PHWR), inspirada nos
+estudos de Corzo, Ramajo e Nigro. O fluxo de trabalho tem três etapas:
+(i)~geração do domínio e da malha, com métricas de qualidade e aprovação pelo
+usuário; (ii)~simulação com log de resíduos e curva de convergência;
+(iii)~pós-processamento.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Motivação}
+
+D.~E.~Ramajo (CIMEC, CONICET-UNL, Argentina) e colaboradores (S.~F.~Corzo,
+N.~M.~Nigro, D.~Godino) publicaram uma série de estudos de CFD aplicada a
+reatores, quase sempre com o OpenFOAM. Entre eles:
+\begin{itemize}
+  \item a simulação termo-hidráulica do \textbf{tanque moderador de um PHWR},
+        aquecido por condução/convecção a partir dos canais de refrigerante e
+        pela termalização de nêutrons, com avaliação da aproximação de
+        Boussinesq em número de Rayleigh alto (\emph{Applied Thermal
+        Engineering}, 2015 e 2016);
+  \item a modelagem 3D do circuito primário no vaso de pressão da Atucha~II
+        (\emph{Nuclear Engineering and Design}, 2013);
+  \item comparação CFD $\times$ RELAP do gerador de vapor RD-14M
+        (\emph{Annals of Nuclear Energy}, 2017) e acoplamento 0D/3D no OpenFOAM
+        (\emph{Nuclear Engineering and Technology}, 2023).
+\end{itemize}
+Os dados bibliográficos completos (volume, páginas, DOI) devem ser conferidos nas
+fontes; não foi encontrada uma publicação com o título exato
+``CFD Tool Applications in Nuclear Engineering''.
+
+O código deste repositório \textbf{não} reproduz esses trabalhos: é uma ferramenta
+didática que captura o mecanismo central do moderador --- a competição entre os
+jatos de injeção (convecção forçada) e o empuxo (convecção natural) --- num modelo
+2D que roda em minutos num computador pessoal.
+
+%======================================================================
+\section{Instalação}
+
+Requisitos: Python $\geq$ 3.10.
+\begin{lstlisting}
+git clone https://github.com/lucianonoleto79/nuclear.git
+cd nuclear
+pip install -r requirements.txt     # numpy, scipy, matplotlib, shapely, pytest
+python -m pytest -q tests           # deve terminar com "passed"
+\end{lstlisting}
+
+%======================================================================
+\section{Estrutura do código}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}ll@{}}\toprule
+Arquivo & Conteúdo \\ \midrule
+\texttt{nuclear\_cfd/grid.py}      & malha cartesiana uniforme deslocada (MAC) \\
+\texttt{nuclear\_cfd/poisson.py}   & equação de Poisson da pressão (LU esparsa) \\
+\texttt{nuclear\_cfd/solver.py}    & passo fracionado, energia, Boussinesq, Brinkman \\
+\texttt{nuclear\_cfd/geometry.py}  & geometria exata do tanque (círculos) \\
+\texttt{nuclear\_cfd/mesh.py}      & cut-cells, métricas, figuras, aprovação \\
+\texttt{nuclear\_cfd/monitor.py}   & log de resíduos e curva de convergência \\
+\texttt{nuclear\_cfd/moderator.py} & montagem do caso do moderador \\
+\texttt{cases/*.py}                & scripts executáveis (verificação e moderador) \\
+\texttt{tests/}                    & testes automáticos (pytest) \\ \bottomrule
+\end{tabular}
+\end{table}
+
+%======================================================================
+\section{Fundamentos de transferência de calor}\label{sec:teoria}
+
+Esta seção resume a teoria usada no código; para aprofundar, veja
+\cite{incropera,bejan,kakac}.
+
+\subsection{Mecanismos}
+\begin{description}
+\item[Condução] Transporte de energia por difusão molecular, descrito pela lei de
+  Fourier, $\mathbf{q}'' = -k\nabla T$, em que $k$ é a condutividade térmica.
+  No código, a condução aparece no termo $\nabla\cdot(\alpha\nabla T)$ e é o único
+  mecanismo dentro dos canais sólidos.
+\item[Convecção] Transporte pela combinação de difusão e movimento do fluido
+  (advecção, termo $\nabla\cdot(\mathbf{u}T)$). É \emph{forçada} quando o movimento
+  é imposto externamente (bombas, jatos), \emph{natural} quando é gerado pelo
+  próprio empuxo e \emph{mista} quando os dois têm a mesma importância.
+\item[Geração interna] Calor depositado no volume, como a termalização de nêutrons e
+  a absorção de radiação gama no moderador (termo fonte $q'''$).
+\item[Radiação] Desprezada aqui: nas temperaturas de um moderador ela é pequena
+  diante da convecção.
+\end{description}
+
+\subsection{Equação da energia}
+Para um fluido incompressível com propriedades constantes, sem dissipação viscosa
+significativa,
+\[
+\rho c_p\left(\frac{\partial T}{\partial t} + \mathbf{u}\cdot\nabla T\right)
+ = k\nabla^2 T + q''' ,
+\qquad
+\alpha = \frac{k}{\rho c_p}\ \text{(difusividade térmica)}.
+\]
+Como $\nabla\cdot\mathbf{u}=0$ no interior, $\mathbf{u}\cdot\nabla T =
+\nabla\cdot(\mathbf{u}T)$. O código usa a forma conservativa (divergente),
+adequada a volumes finitos. Nos bocais, onde $\nabla\cdot\mathbf{u} = s \ne 0$,
+aparecem os termos $s_{\text{in}}T_{\text{in}}$ (energia que entra com o fluido
+injetado) e $-s_{\text{out}}T$ (energia que sai pela extração).
+
+\subsection{Aproximação de Boussinesq}
+Na convecção natural, a densidade varia com a temperatura,
+$\rho \approx \rho_0[1-\beta(T-T_0)]$, com
+$\beta = -\frac{1}{\rho}\left(\frac{\partial\rho}{\partial T}\right)_p$ o
+coeficiente de expansão térmica. A aproximação de Boussinesq~\cite{bejan} mantém
+essa variação \emph{apenas} no termo gravitacional e trata $\rho$ como constante
+em todos os outros. A força de empuxo por unidade de massa fica
+\[
+\mathbf{f}_b = -g\,\beta\,(T-T_0)\,\hat{\mathbf{e}}_g = g\beta(T-T_0)\,\hat{\mathbf{e}}_y .
+\]
+A hipótese vale quando $\beta\,\Delta T \ll 1$ (diferença relativa de densidade
+pequena). É o caso do moderador, onde as diferenças de temperatura são de dezenas de
+kelvin. Corzo, Ramajo e Nigro avaliaram justamente a validade de Boussinesq em
+Rayleigh alto antes de usá-la no tanque~\cite{corzo}.
+
+\subsection{Números adimensionais}
+Adimensionalizar as equações reduz o número de parâmetros e mostra quais
+mecanismos dominam. Com escalas de comprimento $L$, velocidade $U$ e temperatura
+$\Delta T$:
+
+\begin{table}[H]\centering\small
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}llp{7.2cm}@{}}\toprule
+Número & Definição & Significado físico \\ \midrule
+Reynolds & $\mathrm{Re} = \dfrac{UL}{\nu}$ & inércia / forças viscosas \\
+Prandtl & $\mathrm{Pr} = \dfrac{\nu}{\alpha}$ & difusão de momento / difusão de calor
+  (propriedade do fluido) \\
+Péclet & $\mathrm{Pe} = \mathrm{Re}\,\mathrm{Pr} = \dfrac{UL}{\alpha}$ &
+  advecção / condução de calor \\
+Grashof & $\mathrm{Gr} = \dfrac{g\beta\Delta T L^3}{\nu^2}$ & empuxo / forças viscosas \\
+Rayleigh & $\mathrm{Ra} = \mathrm{Gr}\,\mathrm{Pr} = \dfrac{g\beta\Delta T L^3}{\nu\alpha}$ &
+  intensidade da convecção natural; acima de um valor crítico a condução pura
+  deixa de ser estável \\
+Richardson & $\mathrm{Ri} = \dfrac{\mathrm{Gr}}{\mathrm{Re}^2} = \dfrac{g\beta\Delta T L}{U^2}$ &
+  empuxo / inércia: indica o regime (forçada, mista ou natural) \\
+Nusselt & $\mathrm{Nu} = \dfrac{hL}{k} = \dfrac{q''L}{k\,\Delta T}$ &
+  calor transferido / calor que seria conduzido; $\mathrm{Nu}=1$ é condução pura \\
+\bottomrule
+\end{tabular}
+\caption{Números adimensionais usados no código.}
+\end{table}
+
+\paragraph{Richardson e os regimes de convecção.} $\mathrm{Ri}\ll1$ indica convecção
+forçada (os jatos dominam), $\mathrm{Ri}\sim1$ convecção mista e $\mathrm{Ri}\gg1$
+convecção natural. Os limites entre regimes, frequentemente citados em torno de 0,1
+e 10, são apenas indicativos e dependem das escalas escolhidas. O $\mathrm{Ri}$
+usado aqui é \emph{global} (baseado em escalas do sistema). Não confundir com o
+$\mathrm{Ri}$ de gradiente,
+$\mathrm{Ri}_g = g\beta\,(\partial T/\partial z)/(\partial u/\partial z)^2$, usado
+para avaliar a estabilidade local de camadas estratificadas.
+
+\subsection{Como cada caso adimensionaliza as equações}
+
+A forma genérica resolvida pelo solver é
+\[
+\frac{\partial\mathbf{u}}{\partial t}+(\mathbf{u}\cdot\nabla)\mathbf{u}
+ = -\nabla p + \nu^*\nabla^2\mathbf{u} + b^*\,T\,\hat{\mathbf{e}}_y,
+\qquad
+\frac{\partial T}{\partial t}+\nabla\cdot(\mathbf{u}T) = \alpha^*\nabla^2T + q^* .
+\]
+Cada caso escolhe as escalas e, com elas, os coeficientes $\nu^*$, $\alpha^*$ e
+$b^*$ passados ao \texttt{Solver}:
+
+\begin{table}[H]\centering\small
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}lllll@{}}\toprule
+Caso & Escalas ($L$, $U$, $\Delta T$) & $\nu^*$ & $\alpha^*$ & $b^*$ \\ \midrule
+Cavidade com tampa & $L$, $U_{\text{tampa}}$, --- & $1/\mathrm{Re}$ & --- & 0 \\
+Cavidade aquecida & $L$, $\alpha/L$, $T_h-T_c$ & $\mathrm{Pr}$ & 1 & $\mathrm{Ra}\,\mathrm{Pr}$ \\
+Tanque moderador & $R$, $U_j$, $\Delta T_{\text{ref}}$ & $1/\mathrm{Re}$ & $1/(\mathrm{Re\,Pr})$ & $\mathrm{Ri}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Cavidade aquecida.} A escala de velocidade é a da difusão térmica,
+$U=\alpha/L$, e o tempo é medido em $L^2/\alpha$. O resultado principal é o
+Nusselt médio na parede quente,
+$\overline{\mathrm{Nu}} = -\overline{\partial T^*/\partial x^*}\big|_{x=0}$. No
+código, a derivada é calculada com um esquema unilateral de 2ª ordem,
+$\partial T/\partial x|_w \approx (-8T_w+9T_1-T_2)/(3\Delta x)$.
+
+\paragraph{Tanque moderador.} A escala de temperatura vem do \emph{balanço global de
+energia}. Em regime permanente, toda a potência $P$ depositada (no moderador e
+vinda dos canais) sai com o fluido:
+\[
+P = \rho c_p\,Q\,(T_{\text{saída}}-T_{\text{in}})
+\quad\Rightarrow\quad
+\Delta T_{\text{ref}} \equiv \frac{P}{\rho c_p Q},
+\qquad
+T^* = \frac{T-T_{\text{in}}}{\Delta T_{\text{ref}}} .
+\]
+Logo, em regime permanente, a temperatura de mistura na saída é $T^*=1$. Isso é
+usado como verificação nos gráficos. A fonte volumétrica adimensional é
+normalizada para que sua integral seja igual à vazão adimensional (potência
+adimensional $P^*=Q^*$). Ela segue o perfil radial
+\[
+q^*(r) \propto J_0\!\left(2{,}405\,\frac{r}{R_c}\right),
+\]
+o modo fundamental do fluxo de nêutrons num cilindro nu de raio $R_c$ (teoria de
+difusão de um grupo), com 90\% da potência no moderador e 10\% nos canais. Com essas
+escalas aparecem $\mathrm{Re}=U_jR/\nu$, $\mathrm{Pr}$ e
+$\mathrm{Ri}=g\beta\Delta T_{\text{ref}}R/U_j^2$. A $T^*$ máxima no moderador
+indica onde a margem de subresfriamento local (distância até a saturação) seria
+menor.
+
+\paragraph{Valores usados e valores reais.} As simulações usam Re = 200 e Pr = 3,
+com Ri entre 0,1 e 10. O Pr da água pesada nas temperaturas de um moderador é da
+ordem de algumas unidades; não conferi um valor exato. Re e Ra reais de um moderador
+de PHWR são ordens de grandeza maiores e o escoamento é turbulento. Por isso o
+código reproduz \emph{qualitativamente} a competição entre jatos e empuxo, mas não
+os valores numéricos de uma usina.
+
+%======================================================================
+\section{Modelo matemático e numérico}
+
+\subsection{Equações}
+Escoamento incompressível com a aproximação de Boussinesq, na forma adimensional
+genérica
+\begin{align}
+\frac{\partial \mathbf{u}}{\partial t} + (\mathbf{u}\cdot\nabla)\mathbf{u}
+  &= -\nabla p + \nu\nabla^2\mathbf{u} + b\,T\,\hat{\mathbf{e}}_y
+     - \frac{\chi}{\eta}(\mathbf{u}-\mathbf{u}_{\text{alvo}}), \\
+\nabla\cdot\mathbf{u} &= s, \\
+\frac{\partial T}{\partial t} + \nabla\cdot(\mathbf{u}T)
+  &= \nabla\cdot(\alpha\nabla T) + q + s_{\text{in}}T_{\text{in}} - s_{\text{out}}T,
+\end{align}
+em que $s$ é a injeção ($s>0$) ou extração ($s<0$) de massa nos bocais, $q$ a
+fonte volumétrica de calor e o termo de Brinkman ($\chi=1$ em regiões
+penalizadas, $\eta\to0$) impõe a velocidade dos jatos.
+
+\subsection{Método numérico}
+
+\paragraph{É volumes finitos?} Em boa parte, sim. O código usa a discretização
+conservativa na \textbf{malha deslocada MAC} (\emph{Marker-and-Cell}) de Harlow e
+Welch~\cite{harlow1965}. Em malha cartesiana uniforme ela equivale a um método de
+\textbf{volumes finitos}~\cite{patankar1980,ferziger2002}: continuidade, Poisson e
+energia são balanços de fluxo nas faces de cada célula, e o momento é escrito em
+forma conservativa nos volumes de controle deslocados. Não é, porém, um código de
+volumes finitos geral (não estruturado, com todas as variáveis no centro e
+algoritmos SIMPLE/PISO implícitos), como o OpenFOAM ou o Fluent.
+
+\paragraph{Malha e variáveis.} A malha é cartesiana uniforme, com uma camada de
+células fantasmas para as condições de contorno. Pressão $p$ e temperatura $T$
+ficam nos centros das células; $u$, nas faces verticais; $v$, nas horizontais.
+Massa, pressão e energia usam a própria célula como volume de controle; $u$ e $v$
+usam volumes deslocados meia célula, centrados nas faces. O arranjo deslocado
+acopla naturalmente pressão e velocidade e dispensa a interpolação de Rhie--Chow
+dos arranjos colocalizados~\cite{ferziger2002}.
+
+\paragraph{Continuidade e Poisson (volumes finitos).} A divergência numa célula é a
+soma dos fluxos pelas quatro faces,
+\[
+(\nabla\cdot\mathbf{u})_{i,j} = \frac{u_{i}-u_{i-1}}{\Delta x} + \frac{v_{j}-v_{j-1}}{\Delta y},
+\]
+e o laplaciano de 5 pontos é a soma dos fluxos de gradiente pelas faces. Nas
+paredes em escada a face é \emph{fechada}: seu coeficiente é zero e a velocidade
+nela é imposta exatamente nula, ou seja, fluxo nulo naquela face do volume de
+controle.
+
+\paragraph{Energia (volumes finitos).} Para cada célula de volume $V$,
+\[
+T_i^{n+1} = T_i^{n} + \Delta t\left[-\frac{1}{V}\sum_{f} F_f + q_i + \text{fontes}\right],
+\qquad
+F_f = \left[u_f T_f - \alpha\,(\nabla T)_f\cdot\mathbf{n}_f\right] A_f .
+\]
+O valor de face mistura diferença central (2ª ordem) e \emph{upwind} (1ª ordem):
+\[
+T_f = \tfrac12\,(T_L+T_R) + \gamma\,\operatorname{sinal}(u_f)\,\tfrac12\,(T_L-T_R).
+\]
+O fluxo que sai de uma célula entra na vizinha, e por isso a energia é conservada
+exatamente: o balanço global fecha em cerca de $10^{-12}$ da potência.
+
+\paragraph{Momento (forma conservativa).} Segue o esquema de Griebel, Dornseifer e
+Neunhoeffer~\cite{griebel1998}. A convecção é escrita como diferença de fluxos,
+com o termo híbrido \emph{donor-cell}:
+\[
+\left[\frac{\partial (u^2)}{\partial x}\right]_{i}
+ \approx \frac{\bar u_{E}^2-\bar u_{W}^2}{\Delta x}
+ + \frac{\gamma}{\Delta x}\left(|\bar u_E|\,\frac{u_i-u_{i+1}}{2}
+ - |\bar u_W|\,\frac{u_{i-1}-u_i}{2}\right),
+\]
+com $\bar u_E=(u_i+u_{i+1})/2$ e $\bar u_W=(u_{i-1}+u_i)/2$; o termo cruzado
+$\partial(uv)/\partial y$ é análogo. Nos volumes de controle deslocados, isso é um
+balanço de fluxos. A difusão usa o laplaciano de 5 pontos. O empuxo
+de Boussinesq ($b\,T$ interpolado na face de $v$) e a penalização de Brinkman nos
+bocais~\cite{angot1999} entram como termos volumétricos.
+
+\paragraph{Acoplamento pressão--velocidade: projeção de Chorin.} O método de passo
+fracionado não incremental~\cite{chorin1968} tem quatro etapas por passo:
+\begin{enumerate}
+\item preditor explícito, sem gradiente de pressão:
+      $\mathbf{u}^* = \mathbf{u}^n + \Delta t\,[-(\mathbf{u}\cdot\nabla)\mathbf{u}
+      + \nu\nabla^2\mathbf{u} + b\,T\,\hat{\mathbf{e}}_y]^n$;
+\item penalização de Brinkman implícita nos bocais:
+      $\mathbf{u}^* \leftarrow (\mathbf{u}^* + k\chi\,\mathbf{u}_{\text{alvo}})/(1+k\chi)$,
+      com $k=\Delta t/\eta$;
+\item Poisson: $\nabla^2\phi = (\nabla\cdot\mathbf{u}^* - s)/\Delta t$. A matriz
+      esparsa é fatorada uma única vez (LU, \texttt{scipy.sparse.linalg.splu}) e
+      cada passo só faz substituição direta e retroativa. Em cada região de fluido
+      conexa, fixa-se $\phi$ numa célula e retira-se a média do lado direito
+      (problema de Neumann puro);
+\item correção: $\mathbf{u}^{n+1} = \mathbf{u}^* - \Delta t\,\nabla\phi$, o que
+      resulta em $\nabla\cdot\mathbf{u}^{n+1} = s$ até o arredondamento.
+\end{enumerate}
+
+\paragraph{Tempo, estabilidade e precisão.}
+\begin{itemize}
+\item \textbf{Tempo:} Euler explícito, de 1ª ordem. A projeção não incremental
+      acrescenta um erro de separação de 1ª ordem em $\Delta t$.
+\item \textbf{$\Delta t$:} o menor entre o limite de CFL (0,4--0,5) e o limite da
+      difusão explícita,
+      \[\Delta t \le \frac{0{,}4}{\max(\nu,\alpha)\,(\Delta x^{-2}+\Delta y^{-2})}.\]
+      O parâmetro híbrido é o menor valor estável~\cite{griebel1998}:
+      \[\gamma = \min\!\left(1,\;1{,}2\max\!\left(\frac{|u|\Delta t}{\Delta x},\frac{|v|\Delta t}{\Delta y}\right)\right).\]
+\item \textbf{Espaço:} entre 1ª e 2ª ordem, por causa da difusão numérica do termo
+      \emph{donor-cell}. Na cavidade com tampa a Re = 400, o erro cai de 0,038
+      ($96^2$) para 0,028 ($128^2$).
+\item \textbf{Paredes curvas:} em escada (células cujo centro está no fluido), o
+      que é de 1ª ordem na posição da parede. As cut-cells do gerador de malha
+      servem só para avaliar a geometria; o solver não as usa.
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll@{}}\toprule
+Aspecto & \texttt{nuclear\_cfd} & OpenFOAM / Fluent (típico) \\ \midrule
+Malha & cartesiana uniforme, deslocada & não estruturada, ajustada ao corpo \\
+Arranjo & MAC deslocado & colocalizado, com Rhie--Chow \\
+Pressão--velocidade & projeção de Chorin, explícita & SIMPLE/PISO/PIMPLE, implícitos \\
+Tempo & Euler explícito & implícito (Euler, Crank--Nicolson) \\
+Turbulência & nenhuma (laminar) & RANS/LES \\ \bottomrule
+\end{tabular}
+\caption{Comparação com códigos de volumes finitos de uso geral.}
+\end{table}
+
+\subsection{O caso do moderador}
+Escalas: raio do tanque $R$, velocidade do jato $U_j$ e
+$\Delta T_{\text{ref}} = P/(\rho c_p Q)$, o aquecimento médio entre entrada e
+saída. Assim a temperatura de mistura na saída tende a $T^*=1$ em regime
+permanente. Parâmetros adimensionais:
+\[
+\mathrm{Re} = \frac{U_j R}{\nu},\qquad
+\mathrm{Pr} = \frac{\nu}{\alpha},\qquad
+\mathrm{Ri} = \frac{g\beta\,\Delta T_{\text{ref}}\,R}{U_j^2}.
+\]
+$\mathrm{Ri}\ll1$: jatos dominam; $\mathrm{Ri}\gg1$: empuxo domina. A fonte
+volumétrica segue o perfil radial $J_0(2{,}405\,r/R_c)$ e 10\% da potência entra
+pelos canais.
+
+%======================================================================
+\section{Verificação}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll@{}}\toprule
+Teste & Malha & Resultado \\ \midrule
+Cavidade com tampa, Re = 100 (Ghia et~al., 1982) & $64^2$ & erro máx.\ em $u$: 0,007 \\
+Cavidade com tampa, Re = 400 & $96^2$/$128^2$ & 0,038 / 0,028 \\
+Cavidade aquecida, Ra = $10^3$ (de Vahl Davis, 1983) & $64^2$ & Nu = 1,118 (ref.\ 1,118) \\
+Cavidade aquecida, Ra = $10^4$ & $64^2$ & Nu = 2,252 (ref.\ 2,243) \\
+Cavidade aquecida, Ra = $10^5$ & $64^2$ & Nu = 4,580 (ref.\ 4,519) \\
+Cavidade aquecida, Ra = $10^6$ & $128^2$ & Nu = 8,936 (ref.\ 8,800) \\
+Moderador: balanço de energia & $128^2$ & desbalanço $\sim10^{-12}$ da potência \\
+\bottomrule
+\end{tabular}
+\end{table}
+Os valores de referência foram transcritos de memória para
+\texttt{reference\_data.py}; confira-os nos artigos originais.
+
+\begin{lstlisting}
+python cases/lid_driven_cavity.py --re 100 --n 64 --monitor
+python cases/heated_cavity.py --ra 1e5 --n 64 --monitor
+\end{lstlisting}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.38\textwidth]{lid_cavity_Re100.png}\hfill
+\includegraphics[width=0.58\textwidth]{heated_cavity_Ra1e+05.png}
+\caption{Esquerda: perfil de $u$ na linha central comparado com Ghia et~al.
+Direita: cavidade aquecida, Ra = $10^5$.}
+\end{figure}
+
+%======================================================================
+\section{Passo a passo: tanque moderador}
+
+\subsection{Etapa 1 --- domínio e malha}
+\begin{lstlisting}
+python cases/moderator_tank.py --mesh-only --n 128
+\end{lstlisting}
+O script gera três figuras em \texttt{results/} e imprime as estatísticas:
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.48\textwidth]{mesh_n128_domain.png}
+\caption{Domínio: tanque, núcleo (fonte $J_0$), canais, bocais com a direção dos
+jatos e saída.}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{mesh_n128_grid.png}
+\caption{Malha cartesiana com cut-cells coloridas pela qualidade ortogonal. Em
+vermelho, a parede em escada que o solver usa; em azul, a geometria exata.}
+\end{figure}
+
+\subsubsection*{Cut-cells}
+O solver trabalha com a malha cartesiana e paredes em escada (células cujo centro
+está no fluido). Para avaliar a \emph{representação geométrica}, o gerador recorta
+cada quadrado pela geometria exata (disco do tanque menos os canais) usando a
+biblioteca \texttt{shapely}; cada trecho curvo dentro de uma célula vira uma corda.
+As células internas continuam quadrados perfeitos.
+
+\subsubsection*{Métricas de qualidade}
+Para cada célula poligonal com vértices em ordem anti-horária:
+\begin{description}
+\item[Qualidade ortogonal (OQ)] (definição do Ansys Fluent adaptada a 2D). Para
+cada aresta $f$: $\mathbf{A}_f$ é a normal externa, $\mathbf{c}_f$ o vetor do
+centróide da célula ao centróide da aresta e $\mathbf{e}_f$ o vetor do centróide
+da célula ao centróide da vizinha (ignorado no contorno):
+\[
+\mathrm{OQ} = \min_f\,\min\left(
+\frac{\mathbf{A}_f\cdot\mathbf{c}_f}{|\mathbf{A}_f||\mathbf{c}_f|},
+\frac{\mathbf{A}_f\cdot\mathbf{e}_f}{|\mathbf{A}_f||\mathbf{e}_f|}\right).
+\]
+1 é ótimo e 0 é péssimo; o guia do Fluent recomenda mínimo acima de 0,01.
+\item[Dissimetria equiangular]
+\[
+S = \max\left(\frac{\theta_{\max}-\theta_e}{180^\circ-\theta_e},\;
+\frac{\theta_e-\theta_{\min}}{\theta_e}\right),\qquad
+\theta_e = \frac{180^\circ(n-2)}{n},
+\]
+com $\theta_e=90^\circ$ para quadriláteros e $60^\circ$ para triângulos. 0 é
+ótimo e 1 é degenerado. Células côncavas (ângulo $>180^\circ$, que aparecem em
+volta dos canais) recebem $S=1$.
+\item[Razão de aspecto] razão entre a maior e a menor distância normal do
+centróide às arestas, $|\hat{\mathbf{n}}_f\cdot(\mathbf{x}_f-\mathbf{x}_c)|$.
+1 é ótimo.
+\item[Fração de área] área da cut-cell dividida por $h^2$. Células muito
+pequenas ($<1\%$) são o problema clássico dos métodos cut-cell.
+\end{description}
+A busca não devolveu a equação literal de dissimetria do Fluent; usamos a fórmula
+equiangular padrão da literatura de malhas.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{mesh_n128_quality.png}
+\caption{Histogramas das métricas e tabela de estatísticas.}
+\end{figure}
+
+\subsection{Etapa 2 --- aprovação do usuário}
+Depois de mostrar as figuras, as estatísticas e os avisos automáticos (OQ mínima
+$\le 0{,}01$, células com menos de 1\% da área, dissimetria $>0{,}95$, erro de
+área da escada $>2\%$), o script pergunta:
+\begin{lstlisting}
+Aprovar domínio e malha e iniciar a simulação? [s/N/r = remalhar]
+\end{lstlisting}
+\begin{itemize}
+\item \texttt{s}: aprova e inicia a simulação;
+\item \texttt{N} ou Enter: cancela (código de saída 1);
+\item \texttt{r}: pede uma nova resolução $n$, refaz a malha e mostra o relatório
+      de novo.
+\end{itemize}
+Para rodadas automáticas, use \texttt{--yes}. Sem entrada (EOF), a simulação é
+cancelada com uma mensagem. Com \texttt{--live} e uma tela disponível, as figuras
+abrem em janelas.
+
+\subsection{Etapa 3 --- simulação, resíduos e convergência}
+\begin{lstlisting}
+python cases/moderator_tank.py --ri 1 --n 128 --t-end 150
+\end{lstlisting}
+Durante a simulação o monitor imprime uma linha a cada \texttt{--log-every} passos:
+\begin{lstlisting}
+      iter         t      x-mom      y-mom    energia   contin.        dt tempo(s)
+         1     0.015  1.000e+00  1.000e+00  1.000e+00   1.1e-12  1.50e-02      0.0
+       100     0.765  6.753e-03  4.996e-03  9.723e-01   1.4e-14  4.77e-03      0.2
+\end{lstlisting}
+\begin{itemize}
+\item \textbf{x-mom, y-mom, energia}: RMS da taxa de variação
+      $(\phi^{n+1}-\phi^n)/\Delta t$, normalizada pelo maior valor dos 5
+      primeiros passos (como os ``scaled residuals'' do Fluent). Em regime
+      permanente tendem a zero; num escoamento oscilatório estabilizam num
+      patamar.
+\item \textbf{contin.}: $\max|\nabla\cdot\mathbf{u}-s|$ após a projeção ---
+      mostra a conservação de massa até o arredondamento.
+\end{itemize}
+Os resíduos de todos os passos vão para \texttt{results/<caso>\_residuals.csv} e a
+curva \texttt{<caso>\_convergence.png} é regravada periodicamente (ou exibida ao
+vivo com \texttt{--live}).
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\textwidth]{cavity_Ra1e+05_n64_convergence.png}\hfill
+\includegraphics[width=0.49\textwidth]{moderator_Ri1_n128_convergence.png}
+\caption{Curvas de convergência. Esquerda: cavidade aquecida, que converge para
+regime permanente (resíduos caem seis ordens). Direita: moderador com Ri = 1, em
+que os resíduos de momento estabilizam num patamar oscilante e a continuidade
+fica em cerca de $10^{-11}$.}
+\end{figure}
+
+\subsection{Etapa 4 --- resultados}
+\begin{lstlisting}
+python cases/moderator_tank.py --ri 0.1 --t-end 150 --yes
+python cases/moderator_tank.py --ri 1   --t-end 600 --yes
+python cases/moderator_tank.py --ri 10  --t-end 600 --yes
+\end{lstlisting}
+(\texttt{--sweep} roda os três valores de Ri com o mesmo \texttt{--t-end}; para Ri
+$\geq$ 1 use $t^*\approx600$, como explicado abaixo.)
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{moderator_Ri0.1_n128.png}\\
+\includegraphics[width=\textwidth]{moderator_Ri1_n128.png}\\
+\includegraphics[width=\textwidth]{moderator_Ri10_n128.png}
+\caption{Temperatura e linhas de corrente (esquerda) e históricos de $T^*$ máxima e
+de saída (direita) para Ri = 0,1, 1 e 10.}
+\end{figure}
+
+\input{resultados.tex}
+
+\paragraph{Interpretação.}
+\begin{itemize}
+\item \textbf{Ri = 0,1 (convecção forçada).} Os jatos sobem pela parede, se
+  encontram no topo e descem pelo centro, contra o empuxo. O escoamento fica
+  estacionário, e o fluido mais quente ($T^*_{\max}\approx1{,}7$) se acumula
+  na região central inferior, perto da saída.
+\item \textbf{Ri = 1 e Ri = 10 (convecção mista e natural).} O empuxo vence os
+  jatos: a água fria injetada, mais densa, não chega ao topo e recircula na
+  metade inferior. Acima de $y\approx0{,}25R$ forma-se uma \textbf{camada quente
+  estavelmente estratificada}, que só troca calor com o restante do tanque por
+  difusão e por arrasto lento na interface. Por isso: (i)~o transiente térmico é
+  longo (cerca de $t^*\approx400$--$600$, contra cerca de 50 em Ri = 0,1);
+  (ii)~a temperatura máxima é cerca de 4,5 vezes maior ($T^*_{\max}\approx7{,}8$);
+  (iii)~o escoamento oscila (resíduos de momento num patamar de cerca de
+  $10^{-2}$). Em Ri = 10 o valor ainda sobe devagar em $t^*=600$; a ``oscilação''
+  da tabela inclui essa deriva.
+\item \textbf{Consequência de projeto (qualitativa).} A margem de subresfriamento
+  local depende de qual mecanismo domina. Quando o empuxo vence, o ponto quente
+  migra para o topo do tanque e fica muito acima da temperatura de saída. Por isso
+  a temperatura de saída sozinha não basta para avaliar o moderador.
+\item \textbf{Conservação.} Em todos os casos a $T^*$ de saída tende a 1 e o
+  desbalanço de energia por passo é menor que $10^{-9}$ da potência.
+\end{itemize}
+Lembre que Re = 200 é várias ordens de grandeza menor que o real. Num moderador
+turbulento, a mistura turbulenta reduziria muito a estratificação e os picos de
+temperatura. As conclusões aqui são sobre mecanismos, não sobre valores.
+
+%======================================================================
+\section{Criando um caso novo}
+O solver é genérico. Um caso mínimo:
+\begin{lstlisting}[language=Python]
+from nuclear_cfd import Grid, Solver, BoxBC
+from nuclear_cfd.monitor import ConvergenceMonitor
+
+g = Grid(nx=64, ny=64, lx=1.0, ly=1.0)
+s = Solver(g, nu=0.71, alpha=1.0, buoyancy=1e4 * 0.71,
+           bc=BoxBC(T_left=0.5, T_right=-0.5))
+# opcional: s.solid, s.insulated, s.q, s.s, s.T_in, s.H, s.T_ch ...
+mon = ConvergenceMonitor("meu_caso", "results", every=500)
+s.run(t_end=0.5, steady_tol=1e-3, callback=mon)
+mon.close()
+\end{lstlisting}
+Para geometrias curvas, descreva-as em \texttt{geometry.py} (círculos) e use
+\texttt{build\_cut\_cells} e \texttt{approve\_mesh} de \texttt{mesh.py}.
+
+%======================================================================
+\section{Limitações}
+\begin{itemize}
+\item Re e Ra reais de um moderador de PHWR são ordens de grandeza maiores e o
+      escoamento é turbulento e 3D; o modelo aqui é laminar e 2D. Os
+      resultados são \textbf{qualitativos} e não servem para projeto nem
+      licenciamento.
+\item A geometria é genérica (rede quadrada de canais, dois bocais e uma
+      saída), não a de uma usina real.
+\item Precisão espacial entre 1ª e 2ª ordem (difusão numérica do esquema
+      híbrido) e paredes em escada.
+\item Próximos passos: modelo de turbulência, difusão implícita, esquema TVD
+      para a energia, piscina tipo TRIGA, circuito de circulação natural e
+      vareta combustível em $r$--$z$.
+\end{itemize}
+
+%======================================================================
+\begin{thebibliography}{99}
+\bibitem{harlow1965} F.~H.~Harlow, J.~E.~Welch. Numerical calculation of
+  time-dependent viscous incompressible flow of fluid with free surface.
+  \emph{Physics of Fluids} 8 (1965) 2182--2189.
+\bibitem{chorin1968} A.~J.~Chorin. Numerical solution of the Navier--Stokes
+  equations. \emph{Mathematics of Computation} 22 (1968) 745--762.
+\bibitem{griebel1998} M.~Griebel, T.~Dornseifer, T.~Neunhoeffer.
+  \emph{Numerical Simulation in Fluid Dynamics: A Practical Introduction}.
+  SIAM, Philadelphia, 1998.
+\bibitem{patankar1980} S.~V.~Patankar. \emph{Numerical Heat Transfer and Fluid
+  Flow}. Hemisphere, 1980.
+\bibitem{ferziger2002} J.~H.~Ferziger, M.~Peri\'c. \emph{Computational Methods
+  for Fluid Dynamics}. 3.\ ed., Springer, 2002.
+\bibitem{angot1999} P.~Angot, C.-H.~Bruneau, P.~Fabrie. A penalization method
+  to take into account obstacles in incompressible viscous flows.
+  \emph{Numerische Mathematik} 81 (1999) 497--520.
+\bibitem{ghia1982} U.~Ghia, K.~N.~Ghia, C.~T.~Shin. High-Re solutions for
+  incompressible flow using the Navier--Stokes equations and a multigrid method.
+  \emph{Journal of Computational Physics} 48 (1982) 387--411.
+\bibitem{devahldavis1983} G.~de Vahl Davis. Natural convection of air in a square
+  cavity: a bench mark numerical solution. \emph{International Journal for
+  Numerical Methods in Fluids} 3 (1983) 249--264.
+\bibitem{incropera} F.~P.~Incropera, D.~P.~DeWitt, T.~L.~Bergman, A.~S.~Lavine.
+  \emph{Fundamentals of Heat and Mass Transfer}. Wiley (várias edições).
+\bibitem{bejan} A.~Bejan. \emph{Convection Heat Transfer}. Wiley (várias edições).
+\bibitem{kakac} S.~Kaka\c{c}, Y.~Yener, A.~Pramuanjaroenkij. \emph{Convective Heat
+  Transfer}. CRC Press (várias edições).
+\bibitem{fluent} Ansys Fluent User's Guide, ``Mesh Requirements and
+  Considerations''; Ansys Help, ``Orthogonal Quality''.
+\bibitem{corzo} S.~F.~Corzo, D.~E.~Ramajo, N.~M.~Nigro. Estudos de CFD do tanque
+  moderador de PHWR, \emph{Applied Thermal Engineering} (2015 e 2016); registro
+  \url{https://ri.conicet.gov.ar/handle/11336/38227}.
+\end{thebibliography}
+\noindent\small\emph{Nota:} os dados bibliográficos (volume, páginas) foram
+escritos de memória e devem ser conferidos nas fontes antes de citação formal.
+
+\end{document}
