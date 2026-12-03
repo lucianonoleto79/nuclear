@@ -73,7 +73,7 @@ numérica proporcional ao CFL).
 | cavidade com tampa, Re = 100, 64² | erro máx. em u = 0,007 vs Ghia et al. |
 | cavidade com tampa, Re = 400, 96² / 128² | erro máx. 0,038 / 0,028 (cai com a malha) |
 | cavidade aquecida, Pr = 0,71, 64² | Nu = 1,118 / 2,252 / 4,580 para Ra = 1e3 / 1e4 / 1e5 (ref.: 1,118 / 2,243 / 4,519) |
-| cavidade aquecida, Ra = 1e6, 128² | RESULTADO_RA1E6 |
+| cavidade aquecida, Ra = 1e6, 128² | Nu = 8,936 (ref.: 8,800; +1,5%) |
 | moderador: balanço de energia | desbalanço ≈ 1e-12 da potência |
 
 Os valores de referência de Ghia e de Vahl Davis em `reference_data.py`
