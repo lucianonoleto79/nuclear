@@ -1,0 +1,359 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../../results/}}
+
+\definecolor{cinza}{gray}{0.95}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{cinza},
+  frame=single, rulecolor=\color{gray},
+  breaklines=true, columns=fullflexible,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {ã}{{\~a}}1 {õ}{{\~o}}1 {ç}{{\c{c}}}1 {â}{{\^a}}1 {ê}{{\^e}}1
+           {Á}{{\'A}}1 {É}{{\'E}}1 {Ç}{{\c{C}}}1 {Ã}{{\~A}}1 {ô}{{\^o}}1
+}
+
+\title{\textbf{nuclear\_cfd}\\[4pt]
+\large Tutorial de um código CFD 2D didático para termo-hidráulica nuclear:\\
+o tanque moderador de um PHWR}
+\author{Repositório \texttt{lucianonoleto79/nuclear}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Este tutorial explica como instalar, verificar e usar o \texttt{nuclear\_cfd}, um
+código de dinâmica dos fluidos computacional (CFD) bidimensional escrito em Python
+(NumPy/SciPy). O caso principal é uma versão 2D, laminar e \emph{qualitativa} do
+tanque moderador de um reator de água pesada pressurizada (PHWR), inspirada nos
+estudos de Corzo, Ramajo e Nigro. O fluxo de trabalho tem três etapas:
+(i)~geração do domínio e da malha, com métricas de qualidade e aprovação pelo
+usuário; (ii)~simulação com log de resíduos e curva de convergência;
+(iii)~pós-processamento.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Motivação}
+
+D.~E.~Ramajo (CIMEC, CONICET-UNL, Argentina) e colaboradores (S.~F.~Corzo,
+N.~M.~Nigro, D.~Godino) publicaram uma série de estudos de CFD aplicada a
+reatores, quase sempre com o OpenFOAM. Entre eles:
+\begin{itemize}
+  \item a simulação termo-hidráulica do \textbf{tanque moderador de um PHWR},
+        aquecido por condução/convecção a partir dos canais de refrigerante e
+        pela termalização de nêutrons, com avaliação da aproximação de
+        Boussinesq em número de Rayleigh alto (\emph{Applied Thermal
+        Engineering}, 2015 e 2016);
+  \item a modelagem 3D do circuito primário no vaso de pressão da Atucha~II
+        (\emph{Nuclear Engineering and Design}, 2013);
+  \item comparação CFD $\times$ RELAP do gerador de vapor RD-14M
+        (\emph{Annals of Nuclear Energy}, 2017) e acoplamento 0D/3D no OpenFOAM
+        (\emph{Nuclear Engineering and Technology}, 2023).
+\end{itemize}
+Os dados bibliográficos completos (volume, páginas, DOI) devem ser conferidos nas
+fontes; não foi encontrada uma publicação com o título exato
+``CFD Tool Applications in Nuclear Engineering''.
+
+O código deste repositório \textbf{não} reproduz esses trabalhos: é uma ferramenta
+didática que captura o mecanismo central do moderador --- a competição entre os
+jatos de injeção (convecção forçada) e o empuxo (convecção natural) --- num modelo
+2D que roda em minutos num computador pessoal.
+
+%======================================================================
+\section{Instalação}
+
+Requisitos: Python $\geq$ 3.10.
+\begin{lstlisting}
+git clone https://github.com/lucianonoleto79/nuclear.git
+cd nuclear
+pip install -r requirements.txt     # numpy, scipy, matplotlib, shapely, pytest
+python -m pytest -q tests           # deve terminar com "passed"
+\end{lstlisting}
+
+%======================================================================
+\section{Estrutura do código}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}ll@{}}\toprule
+Arquivo & Conteúdo \\ \midrule
+\texttt{nuclear\_cfd/grid.py}      & malha cartesiana uniforme deslocada (MAC) \\
+\texttt{nuclear\_cfd/poisson.py}   & equação de Poisson da pressão (LU esparsa) \\
+\texttt{nuclear\_cfd/solver.py}    & passo fracionado, energia, Boussinesq, Brinkman \\
+\texttt{nuclear\_cfd/geometry.py}  & geometria exata do tanque (círculos) \\
+\texttt{nuclear\_cfd/mesh.py}      & cut-cells, métricas, figuras, aprovação \\
+\texttt{nuclear\_cfd/monitor.py}   & log de resíduos e curva de convergência \\
+\texttt{nuclear\_cfd/moderator.py} & montagem do caso do moderador \\
+\texttt{cases/*.py}                & scripts executáveis (verificação e moderador) \\
+\texttt{tests/}                    & testes automáticos (pytest) \\ \bottomrule
+\end{tabular}
+\end{table}
+
+%======================================================================
+\section{Modelo matemático e numérico}
+
+\subsection{Equações}
+Escoamento incompressível com a aproximação de Boussinesq, na forma adimensional
+genérica
+\begin{align}
+\frac{\partial \mathbf{u}}{\partial t} + (\mathbf{u}\cdot\nabla)\mathbf{u}
+  &= -\nabla p + \nu\nabla^2\mathbf{u} + b\,T\,\hat{\mathbf{e}}_y
+     - \frac{\chi}{\eta}(\mathbf{u}-\mathbf{u}_{\text{alvo}}), \\
+\nabla\cdot\mathbf{u} &= s, \\
+\frac{\partial T}{\partial t} + \nabla\cdot(\mathbf{u}T)
+  &= \nabla\cdot(\alpha\nabla T) + q + s_{\text{in}}T_{\text{in}} - s_{\text{out}}T,
+\end{align}
+em que $s$ é a injeção ($s>0$) ou extração ($s<0$) de massa nos bocais, $q$ a
+fonte volumétrica de calor e o termo de Brinkman ($\chi=1$ em regiões
+penalizadas, $\eta\to0$) impõe a velocidade dos jatos.
+
+\subsection{Discretização}
+\begin{itemize}
+  \item Malha MAC: pressão e temperatura nos centros, $u$ e $v$ nas faces.
+  \item Passo fracionado de Chorin: preditor explícito, Poisson
+        $\nabla^2\phi = (\nabla\cdot\mathbf{u}^* - s)/\Delta t$ e correção
+        $\mathbf{u}^{n+1} = \mathbf{u}^* - \Delta t\nabla\phi$.
+  \item Advecção híbrida central/\emph{donor-cell} (Griebel et~al., 1998), com
+        parâmetro $\gamma \geq \max(|u|\Delta t/\Delta x)$.
+  \item Energia em forma de fluxo (conservativa).
+  \item Paredes curvas em ``escada'': as faces entre fluido e sólido são
+        \emph{fechadas} na Poisson (coeficiente nulo) e têm velocidade
+        exatamente zero. Isso garante conservação de massa e de energia até o
+        erro de arredondamento.
+  \item $\Delta t$ limitado por CFL e pela difusão explícita.
+\end{itemize}
+
+\subsection{O caso do moderador}
+Escalas: raio do tanque $R$, velocidade do jato $U_j$ e
+$\Delta T_{\text{ref}} = P/(\rho c_p Q)$, o aquecimento médio entre entrada e
+saída. Assim a temperatura de mistura na saída tende a $T^*=1$ em regime
+permanente. Parâmetros adimensionais:
+\[
+\mathrm{Re} = \frac{U_j R}{\nu},\qquad
+\mathrm{Pr} = \frac{\nu}{\alpha},\qquad
+\mathrm{Ri} = \frac{g\beta\,\Delta T_{\text{ref}}\,R}{U_j^2}.
+\]
+$\mathrm{Ri}\ll1$: jatos dominam; $\mathrm{Ri}\gg1$: empuxo domina. A fonte
+volumétrica segue o perfil radial $J_0(2{,}405\,r/R_c)$ e 10\% da potência entra
+pelos canais.
+
+%======================================================================
+\section{Verificação}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll@{}}\toprule
+Teste & Malha & Resultado \\ \midrule
+Cavidade com tampa, Re = 100 (Ghia et~al., 1982) & $64^2$ & erro máx.\ em $u$: 0,007 \\
+Cavidade com tampa, Re = 400 & $96^2$/$128^2$ & 0,038 / 0,028 \\
+Cavidade aquecida, Ra = $10^3$ (de Vahl Davis, 1983) & $64^2$ & Nu = 1,118 (ref.\ 1,118) \\
+Cavidade aquecida, Ra = $10^4$ & $64^2$ & Nu = 2,252 (ref.\ 2,243) \\
+Cavidade aquecida, Ra = $10^5$ & $64^2$ & Nu = 4,580 (ref.\ 4,519) \\
+Cavidade aquecida, Ra = $10^6$ & $128^2$ & Nu = 8,936 (ref.\ 8,800) \\
+Moderador: balanço de energia & $128^2$ & desbalanço $\sim10^{-12}$ da potência \\
+\bottomrule
+\end{tabular}
+\end{table}
+Os valores de referência foram transcritos de memória para
+\texttt{reference\_data.py}; confira-os nos artigos originais.
+
+\begin{lstlisting}
+python cases/lid_driven_cavity.py --re 100 --n 64 --monitor
+python cases/heated_cavity.py --ra 1e5 --n 64 --monitor
+\end{lstlisting}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.38\textwidth]{lid_cavity_Re100.png}\hfill
+\includegraphics[width=0.58\textwidth]{heated_cavity_Ra1e+05.png}
+\caption{Esquerda: perfil de $u$ na linha central comparado com Ghia et~al.
+Direita: cavidade aquecida, Ra = $10^5$.}
+\end{figure}
+
+%======================================================================
+\section{Passo a passo: tanque moderador}
+
+\subsection{Etapa 1 --- domínio e malha}
+\begin{lstlisting}
+python cases/moderator_tank.py --mesh-only --n 128
+\end{lstlisting}
+O script gera três figuras em \texttt{results/} e imprime as estatísticas:
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.48\textwidth]{mesh_n128_domain.png}
+\caption{Domínio: tanque, núcleo (fonte $J_0$), canais, bocais com a direção dos
+jatos e saída.}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{mesh_n128_grid.png}
+\caption{Malha cartesiana com cut-cells coloridas pela qualidade ortogonal. Em
+vermelho, a parede em escada que o solver usa; em azul, a geometria exata.}
+\end{figure}
+
+\subsubsection*{Cut-cells}
+O solver trabalha com a malha cartesiana e paredes em escada (células cujo centro
+está no fluido). Para avaliar a \emph{representação geométrica}, o gerador recorta
+cada quadrado pela geometria exata (disco do tanque menos os canais) usando a
+biblioteca \texttt{shapely}; cada trecho curvo dentro de uma célula vira uma corda.
+As células internas continuam quadrados perfeitos.
+
+\subsubsection*{Métricas de qualidade}
+Para cada célula poligonal com vértices em ordem anti-horária:
+\begin{description}
+\item[Qualidade ortogonal (OQ)] (definição do Ansys Fluent adaptada a 2D). Para
+cada aresta $f$: $\mathbf{A}_f$ é a normal externa, $\mathbf{c}_f$ o vetor do
+centróide da célula ao centróide da aresta e $\mathbf{e}_f$ o vetor do centróide
+da célula ao centróide da vizinha (ignorado no contorno):
+\[
+\mathrm{OQ} = \min_f\,\min\left(
+\frac{\mathbf{A}_f\cdot\mathbf{c}_f}{|\mathbf{A}_f||\mathbf{c}_f|},
+\frac{\mathbf{A}_f\cdot\mathbf{e}_f}{|\mathbf{A}_f||\mathbf{e}_f|}\right).
+\]
+1 é ótimo e 0 é péssimo; o guia do Fluent recomenda mínimo acima de 0,01.
+\item[Dissimetria equiangular]
+\[
+S = \max\left(\frac{\theta_{\max}-\theta_e}{180^\circ-\theta_e},\;
+\frac{\theta_e-\theta_{\min}}{\theta_e}\right),\qquad
+\theta_e = \frac{180^\circ(n-2)}{n},
+\]
+com $\theta_e=90^\circ$ para quadriláteros e $60^\circ$ para triângulos. 0 é
+ótimo e 1 é degenerado. Células côncavas (ângulo $>180^\circ$, que aparecem em
+volta dos canais) recebem $S=1$.
+\item[Razão de aspecto] razão entre a maior e a menor distância normal do
+centróide às arestas, $|\hat{\mathbf{n}}_f\cdot(\mathbf{x}_f-\mathbf{x}_c)|$.
+1 é ótimo.
+\item[Fração de área] área da cut-cell dividida por $h^2$. Células muito
+pequenas ($<1\%$) são o problema clássico dos métodos cut-cell.
+\end{description}
+A busca não devolveu a equação literal de dissimetria do Fluent; usamos a fórmula
+equiangular padrão da literatura de malhas.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{mesh_n128_quality.png}
+\caption{Histogramas das métricas e tabela de estatísticas.}
+\end{figure}
+
+\subsection{Etapa 2 --- aprovação do usuário}
+Depois de mostrar as figuras, as estatísticas e os avisos automáticos (OQ mínima
+$\le 0{,}01$, células com menos de 1\% da área, dissimetria $>0{,}95$, erro de
+área da escada $>2\%$), o script pergunta:
+\begin{lstlisting}
+Aprovar domínio e malha e iniciar a simulação? [s/N/r = remalhar]
+\end{lstlisting}
+\begin{itemize}
+\item \texttt{s}: aprova e inicia a simulação;
+\item \texttt{N} ou Enter: cancela (código de saída 1);
+\item \texttt{r}: pede uma nova resolução $n$, refaz a malha e mostra o relatório
+      de novo.
+\end{itemize}
+Para rodadas automáticas, use \texttt{--yes}. Sem entrada (EOF), a simulação é
+cancelada com uma mensagem. Com \texttt{--live} e uma tela disponível, as figuras
+abrem em janelas.
+
+\subsection{Etapa 3 --- simulação, resíduos e convergência}
+\begin{lstlisting}
+python cases/moderator_tank.py --ri 1 --n 128 --t-end 150
+\end{lstlisting}
+Durante a simulação o monitor imprime uma linha a cada \texttt{--log-every} passos:
+\begin{lstlisting}
+      iter         t      x-mom      y-mom    energia   contin.        dt tempo(s)
+         1     0.015  1.000e+00  1.000e+00  1.000e+00   1.1e-12  1.50e-02      0.0
+       100     0.765  6.753e-03  4.996e-03  9.723e-01   1.4e-14  4.77e-03      0.2
+\end{lstlisting}
+\begin{itemize}
+\item \textbf{x-mom, y-mom, energia}: RMS da taxa de variação
+      $(\phi^{n+1}-\phi^n)/\Delta t$, normalizada pelo maior valor dos 5
+      primeiros passos (como os ``scaled residuals'' do Fluent). Em regime
+      permanente tendem a zero; num escoamento oscilatório estabilizam num
+      patamar.
+\item \textbf{contin.}: $\max|\nabla\cdot\mathbf{u}-s|$ após a projeção ---
+      mostra a conservação de massa até o arredondamento.
+\end{itemize}
+Os resíduos de todos os passos vão para \texttt{results/<caso>\_residuals.csv} e a
+curva \texttt{<caso>\_convergence.png} é regravada periodicamente (ou exibida ao
+vivo com \texttt{--live}).
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\textwidth]{cavity_Ra1e+05_n64_convergence.png}\hfill
+\includegraphics[width=0.49\textwidth]{moderator_Ri1_n128_convergence.png}
+\caption{Curvas de convergência: cavidade aquecida (converge para regime
+permanente) e moderador com Ri = 1.}
+\end{figure}
+
+\subsection{Etapa 4 --- resultados}
+\begin{lstlisting}
+python cases/moderator_tank.py --sweep --yes      # Ri = 0,1, 1 e 10
+\end{lstlisting}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{moderator_Ri0.1_n128.png}\\
+\includegraphics[width=\textwidth]{moderator_Ri1_n128.png}\\
+\includegraphics[width=\textwidth]{moderator_Ri10_n128.png}
+\caption{Temperatura e linhas de corrente (esquerda) e históricos de $T^*$ máxima e
+de saída (direita) para Ri = 0,1, 1 e 10.}
+\end{figure}
+
+\input{resultados.tex}
+
+%======================================================================
+\section{Criando um caso novo}
+O solver é genérico. Um caso mínimo:
+\begin{lstlisting}[language=Python]
+from nuclear_cfd import Grid, Solver, BoxBC
+from nuclear_cfd.monitor import ConvergenceMonitor
+
+g = Grid(nx=64, ny=64, lx=1.0, ly=1.0)
+s = Solver(g, nu=0.71, alpha=1.0, buoyancy=1e4 * 0.71,
+           bc=BoxBC(T_left=0.5, T_right=-0.5))
+# opcional: s.solid, s.insulated, s.q, s.s, s.T_in, s.H, s.T_ch ...
+mon = ConvergenceMonitor("meu_caso", "results", every=500)
+s.run(t_end=0.5, steady_tol=1e-3, callback=mon)
+mon.close()
+\end{lstlisting}
+Para geometrias curvas, descreva-as em \texttt{geometry.py} (círculos) e use
+\texttt{build\_cut\_cells} e \texttt{approve\_mesh} de \texttt{mesh.py}.
+
+%======================================================================
+\section{Limitações}
+\begin{itemize}
+\item Re e Ra reais de um moderador de PHWR são ordens de grandeza maiores e o
+      escoamento é turbulento e 3D; o modelo aqui é laminar e 2D. Os
+      resultados são \textbf{qualitativos} e não servem para projeto nem
+      licenciamento.
+\item A geometria é genérica (rede quadrada de canais, dois bocais e uma
+      saída), não a de uma usina real.
+\item Precisão espacial entre 1ª e 2ª ordem (difusão numérica do esquema
+      híbrido) e paredes em escada.
+\item Próximos passos: modelo de turbulência, difusão implícita, esquema TVD
+      para a energia, piscina tipo TRIGA, circuito de circulação natural e
+      vareta combustível em $r$--$z$.
+\end{itemize}
+
+%======================================================================
+\section*{Referências}
+\begin{itemize}
+\item U.~Ghia, K.~N.~Ghia, C.~T.~Shin (1982), \emph{J.\ Comput.\ Phys.}\ 48, 387--411.
+\item G.~de Vahl Davis (1983), \emph{Int.\ J.\ Numer.\ Methods Fluids} 3, 249--264.
+\item M.~Griebel, T.~Dornseifer, T.~Neunhoeffer (1998), \emph{Numerical Simulation
+      in Fluid Dynamics: A Practical Introduction}, SIAM.
+\item Ansys Fluent User's Guide, seção ``Mesh Requirements and Considerations''
+      e Ansys Help, ``Orthogonal Quality''.
+\item S.~F.~Corzo, D.~E.~Ramajo, N.~M.~Nigro, estudos de CFD do tanque moderador
+      de PHWR (\emph{Applied Thermal Engineering}, 2015 e 2016); registro
+      \url{https://ri.conicet.gov.ar/handle/11336/38227}.
+\end{itemize}
+
+\end{document}

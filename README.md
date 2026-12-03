@@ -46,6 +46,9 @@ pressurizada).
 | `grid.py` | malha cartesiana uniforme deslocada (MAC) com células fantasma |
 | `poisson.py` | Poisson da pressão (Neumann), matriz esparsa fatorada uma vez (LU) |
 | `solver.py` | passo fracionado de Chorin, energia conservativa, Boussinesq, penalização de Brinkman, fontes de massa e calor, diagnósticos de balanço |
+| `geometry.py` | geometria exata do tanque (círculos), independente da malha |
+| `mesh.py` | gerador de cut-cells, métricas de qualidade, estatísticas, figuras e aprovação |
+| `monitor.py` | log de resíduos (console + CSV) e curva de convergência |
 | `moderator.py` | montagem do caso do tanque moderador |
 | `reference_data.py` | dados de Ghia et al. (1982) e de Vahl Davis (1983) |
 
@@ -59,7 +62,8 @@ dT/dt + ∇·(uT) = ∇·(α ∇T) + q + s_in T_in - s_out T
 
 Numérica: advecção híbrida central/donor-cell (Griebel et al., 1998),
 difusão explícita, dt por CFL e difusão, paredes curvas em "escada" com
-máscara de faces (balanço de energia exato) e sólidos por Brinkman implícito.
+faces fechadas na Poisson (massa e energia conservadas até o arredondamento)
+e bocais por Brinkman implícito.
 Precisão espacial: entre 1ª e 2ª ordem (o termo donor-cell adiciona difusão
 numérica proporcional ao CFL).
 
@@ -96,6 +100,46 @@ Parâmetros: `Re = U_j R / ν`, `Pr`, `Ri = g β ΔT_ref R / U_j²`, com
 de mistura na saída tende a `T* = 1`). `Ri` pequeno: jatos dominam; `Ri`
 grande: empuxo domina.
 
+### Fluxo de execução
+
+1. **Domínio e malha**: o script gera três figuras em `results/`
+   (`mesh_n<N>_domain.png`, `mesh_n<N>_grid.png` e `mesh_n<N>_quality.png`)
+   e imprime as estatísticas e os avisos de qualidade.
+2. **Aprovação**: o script pergunta `Aprovar domínio e malha e iniciar a
+   simulação? [s/N/r = remalhar]`.
+   * `s` inicia a simulação;
+   * `N` ou Enter cancela;
+   * `r` pede outra resolução e remalha.
+
+   Para rodadas automáticas, use `--yes`.
+3. **Simulação**: imprime o log de resíduos e grava
+   `results/<caso>_residuals.csv` e a curva `results/<caso>_convergence.png`,
+   que é atualizada durante a simulação ou mostrada ao vivo com `--live`.
+4. **Resultados**: campo de temperatura, linhas de corrente e históricos.
+
+### Malha e métricas de qualidade
+
+O solver usa a malha cartesiana com paredes em escada. O gerador também recorta
+cada célula pela geometria exata (cut-cells, com `shapely`) e calcula as
+métricas nessas células. As definições foram adaptadas da documentação do
+Ansys Fluent:
+
+* **qualidade ortogonal**: o mínimo, sobre as arestas, do cosseno entre a
+  normal da aresta e os vetores centróide→aresta e centróide→vizinha.
+  O valor ideal é 1; o mínimo recomendado é maior que 0,01.
+* **dissimetria equiangular**: `max((θmax-θe)/(180-θe), (θe-θmin)/θe)`. O valor
+  ideal é 0. A busca não trouxe a equação literal do Fluent; esta é a fórmula
+  padrão.
+* **razão de aspecto**: a razão entre a maior e a menor distância normal do
+  centróide às arestas. O valor ideal é 1.
+* **fração de área** de cada cut-cell e **erro de área da escada** em relação
+  à geometria exata.
+
+As células internas são quadrados perfeitos. As células com dissimetria igual
+a 1 são as poucas cut-cells côncavas em volta dos canais.
+
+### Resultados
+
 RESULTADOS_MODERADOR
 
 **Limitações (importante):** os valores reais de Re e Ra de um moderador de
@@ -125,11 +169,30 @@ python cases/heated_cavity.py --ra 1e5 --n 64
 ```
 
 ```bash
-python cases/moderator_tank.py --sweep
+python cases/moderator_tank.py --mesh-only --n 128
 ```
 
 ```bash
-python cases/moderator_tank.py --grid-study --ri 1
+python cases/moderator_tank.py --ri 1
 ```
 
-Figuras e um `moderator_results.json` são gravados em `results/`.
+```bash
+python cases/moderator_tank.py --sweep --yes
+```
+
+```bash
+python cases/moderator_tank.py --grid-study --ri 1 --yes
+```
+
+Figuras, resíduos (`*_residuals.csv`) e `moderator_results.json` são gravados
+em `results/`. Os casos de verificação aceitam `--monitor` para mostrar o log de
+resíduos e a curva de convergência.
+
+## Tutorial
+
+O tutorial em LaTeX está em `docs/tutorial/tutorial.tex`, com o PDF compilado em
+`docs/tutorial/tutorial.pdf`. Para recompilar depois de rodar a varredura:
+
+```bash
+cd docs/tutorial && python make_results_table.py && pdflatex tutorial.tex && pdflatex tutorial.tex
+```
