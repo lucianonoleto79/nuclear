@@ -104,6 +104,155 @@ Arquivo & Conteúdo \\ \midrule
 \end{table}
 
 %======================================================================
+\section{Fundamentos de transferência de calor}\label{sec:teoria}
+
+Esta seção resume a teoria usada no código; para aprofundar, veja
+\cite{incropera,bejan,kakac}.
+
+\subsection{Mecanismos}
+\begin{description}
+\item[Condução] Transporte de energia por difusão molecular, descrito pela lei de
+  Fourier, $\mathbf{q}'' = -k\nabla T$, em que $k$ é a condutividade térmica.
+  No código, a condução aparece no termo $\nabla\cdot(\alpha\nabla T)$ e é o único
+  mecanismo dentro dos canais sólidos.
+\item[Convecção] Transporte pela combinação de difusão e movimento do fluido
+  (advecção, termo $\nabla\cdot(\mathbf{u}T)$). É \emph{forçada} quando o movimento
+  é imposto externamente (bombas, jatos), \emph{natural} quando é gerado pelo
+  próprio empuxo e \emph{mista} quando os dois têm a mesma importância.
+\item[Geração interna] Calor depositado no volume, como a termalização de nêutrons e
+  a absorção de radiação gama no moderador (termo fonte $q'''$).
+\item[Radiação] Desprezada aqui: nas temperaturas de um moderador ela é pequena
+  diante da convecção.
+\end{description}
+
+\subsection{Equação da energia}
+Para um fluido incompressível com propriedades constantes, sem dissipação viscosa
+significativa,
+\[
+\rho c_p\left(\frac{\partial T}{\partial t} + \mathbf{u}\cdot\nabla T\right)
+ = k\nabla^2 T + q''' ,
+\qquad
+\alpha = \frac{k}{\rho c_p}\ \text{(difusividade térmica)}.
+\]
+Como $\nabla\cdot\mathbf{u}=0$ no interior, $\mathbf{u}\cdot\nabla T =
+\nabla\cdot(\mathbf{u}T)$. O código usa a forma conservativa (divergente),
+adequada a volumes finitos. Nos bocais, onde $\nabla\cdot\mathbf{u} = s \ne 0$,
+aparecem os termos $s_{\text{in}}T_{\text{in}}$ (energia que entra com o fluido
+injetado) e $-s_{\text{out}}T$ (energia que sai pela extração).
+
+\subsection{Aproximação de Boussinesq}
+Na convecção natural, a densidade varia com a temperatura,
+$\rho \approx \rho_0[1-\beta(T-T_0)]$, com
+$\beta = -\frac{1}{\rho}\left(\frac{\partial\rho}{\partial T}\right)_p$ o
+coeficiente de expansão térmica. A aproximação de Boussinesq~\cite{bejan} mantém
+essa variação \emph{apenas} no termo gravitacional e trata $\rho$ como constante
+em todos os outros. A força de empuxo por unidade de massa fica
+\[
+\mathbf{f}_b = -g\,\beta\,(T-T_0)\,\hat{\mathbf{e}}_g = g\beta(T-T_0)\,\hat{\mathbf{e}}_y .
+\]
+A hipótese vale quando $\beta\,\Delta T \ll 1$ (diferença relativa de densidade
+pequena). É o caso do moderador, onde as diferenças de temperatura são de dezenas de
+kelvin. Corzo, Ramajo e Nigro avaliaram justamente a validade de Boussinesq em
+Rayleigh alto antes de usá-la no tanque~\cite{corzo}.
+
+\subsection{Números adimensionais}
+Adimensionalizar as equações reduz o número de parâmetros e mostra quais
+mecanismos dominam. Com escalas de comprimento $L$, velocidade $U$ e temperatura
+$\Delta T$:
+
+\begin{table}[H]\centering\small
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{@{}llp{7.2cm}@{}}\toprule
+Número & Definição & Significado físico \\ \midrule
+Reynolds & $\mathrm{Re} = \dfrac{UL}{\nu}$ & inércia / forças viscosas \\
+Prandtl & $\mathrm{Pr} = \dfrac{\nu}{\alpha}$ & difusão de momento / difusão de calor
+  (propriedade do fluido) \\
+Péclet & $\mathrm{Pe} = \mathrm{Re}\,\mathrm{Pr} = \dfrac{UL}{\alpha}$ &
+  advecção / condução de calor \\
+Grashof & $\mathrm{Gr} = \dfrac{g\beta\Delta T L^3}{\nu^2}$ & empuxo / forças viscosas \\
+Rayleigh & $\mathrm{Ra} = \mathrm{Gr}\,\mathrm{Pr} = \dfrac{g\beta\Delta T L^3}{\nu\alpha}$ &
+  intensidade da convecção natural; acima de um valor crítico a condução pura
+  deixa de ser estável \\
+Richardson & $\mathrm{Ri} = \dfrac{\mathrm{Gr}}{\mathrm{Re}^2} = \dfrac{g\beta\Delta T L}{U^2}$ &
+  empuxo / inércia: indica o regime (forçada, mista ou natural) \\
+Nusselt & $\mathrm{Nu} = \dfrac{hL}{k} = \dfrac{q''L}{k\,\Delta T}$ &
+  calor transferido / calor que seria conduzido; $\mathrm{Nu}=1$ é condução pura \\
+\bottomrule
+\end{tabular}
+\caption{Números adimensionais usados no código.}
+\end{table}
+
+\paragraph{Richardson e os regimes de convecção.} $\mathrm{Ri}\ll1$ indica convecção
+forçada (os jatos dominam), $\mathrm{Ri}\sim1$ convecção mista e $\mathrm{Ri}\gg1$
+convecção natural. Os limites entre regimes, frequentemente citados em torno de 0,1
+e 10, são apenas indicativos e dependem das escalas escolhidas. O $\mathrm{Ri}$
+usado aqui é \emph{global} (baseado em escalas do sistema). Não confundir com o
+$\mathrm{Ri}$ de gradiente,
+$\mathrm{Ri}_g = g\beta\,(\partial T/\partial z)/(\partial u/\partial z)^2$, usado
+para avaliar a estabilidade local de camadas estratificadas.
+
+\subsection{Como cada caso adimensionaliza as equações}
+
+A forma genérica resolvida pelo solver é
+\[
+\frac{\partial\mathbf{u}}{\partial t}+(\mathbf{u}\cdot\nabla)\mathbf{u}
+ = -\nabla p + \nu^*\nabla^2\mathbf{u} + b^*\,T\,\hat{\mathbf{e}}_y,
+\qquad
+\frac{\partial T}{\partial t}+\nabla\cdot(\mathbf{u}T) = \alpha^*\nabla^2T + q^* .
+\]
+Cada caso escolhe as escalas e, com elas, os coeficientes $\nu^*$, $\alpha^*$ e
+$b^*$ passados ao \texttt{Solver}:
+
+\begin{table}[H]\centering\small
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}lllll@{}}\toprule
+Caso & Escalas ($L$, $U$, $\Delta T$) & $\nu^*$ & $\alpha^*$ & $b^*$ \\ \midrule
+Cavidade com tampa & $L$, $U_{\text{tampa}}$, --- & $1/\mathrm{Re}$ & --- & 0 \\
+Cavidade aquecida & $L$, $\alpha/L$, $T_h-T_c$ & $\mathrm{Pr}$ & 1 & $\mathrm{Ra}\,\mathrm{Pr}$ \\
+Tanque moderador & $R$, $U_j$, $\Delta T_{\text{ref}}$ & $1/\mathrm{Re}$ & $1/(\mathrm{Re\,Pr})$ & $\mathrm{Ri}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Cavidade aquecida.} A escala de velocidade é a da difusão térmica,
+$U=\alpha/L$, e o tempo é medido em $L^2/\alpha$. O resultado principal é o
+Nusselt médio na parede quente,
+$\overline{\mathrm{Nu}} = -\overline{\partial T^*/\partial x^*}\big|_{x=0}$. No
+código, a derivada é calculada com um esquema unilateral de 2ª ordem,
+$\partial T/\partial x|_w \approx (-8T_w+9T_1-T_2)/(3\Delta x)$.
+
+\paragraph{Tanque moderador.} A escala de temperatura vem do \emph{balanço global de
+energia}. Em regime permanente, toda a potência $P$ depositada (no moderador e
+vinda dos canais) sai com o fluido:
+\[
+P = \rho c_p\,Q\,(T_{\text{saída}}-T_{\text{in}})
+\quad\Rightarrow\quad
+\Delta T_{\text{ref}} \equiv \frac{P}{\rho c_p Q},
+\qquad
+T^* = \frac{T-T_{\text{in}}}{\Delta T_{\text{ref}}} .
+\]
+Logo, em regime permanente, a temperatura de mistura na saída é $T^*=1$. Isso é
+usado como verificação nos gráficos. A fonte volumétrica adimensional é
+normalizada para que sua integral seja igual à vazão adimensional (potência
+adimensional $P^*=Q^*$). Ela segue o perfil radial
+\[
+q^*(r) \propto J_0\!\left(2{,}405\,\frac{r}{R_c}\right),
+\]
+o modo fundamental do fluxo de nêutrons num cilindro nu de raio $R_c$ (teoria de
+difusão de um grupo), com 90\% da potência no moderador e 10\% nos canais. Com essas
+escalas aparecem $\mathrm{Re}=U_jR/\nu$, $\mathrm{Pr}$ e
+$\mathrm{Ri}=g\beta\Delta T_{\text{ref}}R/U_j^2$. A $T^*$ máxima no moderador
+indica onde a margem de subresfriamento local (distância até a saturação) seria
+menor.
+
+\paragraph{Valores usados e valores reais.} As simulações usam Re = 200 e Pr = 3,
+com Ri entre 0,1 e 10. O Pr da água pesada nas temperaturas de um moderador é da
+ordem de algumas unidades; não conferi um valor exato. Re e Ra reais de um moderador
+de PHWR são ordens de grandeza maiores e o escoamento é turbulento. Por isso o
+código reproduz \emph{qualitativamente} a competição entre jatos e empuxo, mas não
+os valores numéricos de uma usina.
+
+%======================================================================
 \section{Modelo matemático e numérico}
 
 \subsection{Equações}
@@ -453,6 +602,11 @@ Para geometrias curvas, descreva-as em \texttt{geometry.py} (círculos) e use
 \bibitem{devahldavis1983} G.~de Vahl Davis. Natural convection of air in a square
   cavity: a bench mark numerical solution. \emph{International Journal for
   Numerical Methods in Fluids} 3 (1983) 249--264.
+\bibitem{incropera} F.~P.~Incropera, D.~P.~DeWitt, T.~L.~Bergman, A.~S.~Lavine.
+  \emph{Fundamentals of Heat and Mass Transfer}. Wiley (várias edições).
+\bibitem{bejan} A.~Bejan. \emph{Convection Heat Transfer}. Wiley (várias edições).
+\bibitem{kakac} S.~Kaka\c{c}, Y.~Yener, A.~Pramuanjaroenkij. \emph{Convective Heat
+  Transfer}. CRC Press (várias edições).
 \bibitem{fluent} Ansys Fluent User's Guide, ``Mesh Requirements and
   Considerations''; Ansys Help, ``Orthogonal Quality''.
 \bibitem{corzo} S.~F.~Corzo, D.~E.~Ramajo, N.~M.~Nigro. Estudos de CFD do tanque
