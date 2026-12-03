@@ -35,6 +35,7 @@ class BoxBC:
     """
 
     u_top: float = 0.0
+    free_slip_top: bool = False  # topo sem atrito (superfície livre plana)
     T_left: float | None = None
     T_right: float | None = None
     T_bottom: float | None = None
@@ -103,6 +104,11 @@ class Solver:
         self.chi_v_extra = np.zeros((g.nx, g.ny - 1))
         self.u_target = np.zeros((g.nx - 1, g.ny))
         self.v_target = np.zeros((g.nx, g.ny - 1))
+        # arrasto de Darcy (meio poroso), implícito: du/dt = -D u
+        self.drag_u = np.zeros((g.nx - 1, g.ny))
+        self.drag_v = np.zeros((g.nx, g.ny - 1))
+        # fator temporal da fonte de calor: q_efetivo = q * q_time(t)
+        self.q_time = None
 
         self.poisson: PoissonSolver | None = None
         self.diag = Diagnostics()
@@ -142,7 +148,7 @@ class Solver:
         u[0, :] = 0.0
         u[-1, :] = 0.0
         u[:, 0] = -u[:, 1]
-        u[:, -1] = 2.0 * bc.u_top - u[:, -2]
+        u[:, -1] = u[:, -2] if bc.free_slip_top else 2.0 * bc.u_top - u[:, -2]
         v[:, 0] = 0.0
         v[:, -1] = 0.0
         v[0, :] = -v[1, :]
@@ -220,8 +226,8 @@ class Solver:
         k = dt / self.eta
         cu = np.maximum(self.chi_u, self.chi_u_extra)
         cv = np.maximum(self.chi_v, self.chi_v_extra)
-        F = (F + k * self.chi_u_extra * self.u_target) / (1.0 + k * cu)
-        G = (G + k * self.chi_v_extra * self.v_target) / (1.0 + k * cv)
+        F = (F + k * self.chi_u_extra * self.u_target) / (1.0 + k * cu + dt * self.drag_u)
+        G = (G + k * self.chi_v_extra * self.v_target) / (1.0 + k * cv + dt * self.drag_v)
 
         # ------------------------------------------------------------ energia
         Tn = self._energy_step(dt, gam)
@@ -247,8 +253,11 @@ class Solver:
         res = np.abs(Tn - T[1:-1, 1:-1]).max() / dt
         ok = ~self.insulated
         d_ = self.diag
-        d_.res_u.append(_rms((u[1:nx, 1:ny + 1] - u_old)[self.open_u]) / dt)
-        d_.res_v.append(_rms((v[1:nx + 1, 1:ny] - v_old)[self.open_v]) / dt)
+        # faces com velocidade imposta (bocais) ficam fora do resíduo
+        mu = self.open_u & (self.chi_u_extra == 0)
+        mv = self.open_v & (self.chi_v_extra == 0)
+        d_.res_u.append(_rms((u[1:nx, 1:ny + 1] - u_old)[mu]) / dt)
+        d_.res_v.append(_rms((v[1:nx + 1, 1:ny] - v_old)[mv]) / dt)
         d_.res_T.append(_rms((Tn - T[1:-1, 1:-1])[ok]) / dt)
         T[1:-1, 1:-1] = Tn
         self.t += dt
@@ -282,14 +291,15 @@ class Solver:
         s_out = np.where(self.s < 0, -self.s, 0.0)
         src_in = s_in * self.T_in
         src_out = -s_out * Tc
-        Tstar = Tc + dt * (-divF + self.q + src_in + src_out)
+        q = self.q if self.q_time is None else self.q * self.q_time(self.t)
+        Tstar = Tc + dt * (-divF + q + src_in + src_out)
         # Troca com canais, implícita: dT/dt = H (T_ch - T)
         Tn = (Tstar + dt * self.H * self.T_ch) / (1.0 + dt * self.H)
 
         A = g.cell_area
         ok = ~self.insulated
         d = self.diag
-        d.q_volumetric.append(float((self.q * ok).sum() * A))
+        d.q_volumetric.append(float((q * ok).sum() * A))
         d.q_channels.append(float(((Tn - Tstar) / dt * ok).sum() * A))
         d.q_inflow.append(float((src_in * ok).sum() * A))
         d.q_outflow.append(float((src_out * ok).sum() * A))

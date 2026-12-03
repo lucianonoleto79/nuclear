@@ -29,7 +29,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .geometry import TankGeometry
 from .grid import Grid
 
 
@@ -94,7 +93,7 @@ def polygon_metrics(p: np.ndarray, neighbors: list | None = None) -> dict:
 @dataclass
 class MeshReport:
     grid: Grid
-    geometry: TankGeometry
+    geometry: object  # TankGeometry, PoolGeometry, ... (ver geometry.py)
     kind: np.ndarray  # 0 = sólido, 1 = interna (quadrado inteiro), 2 = cortada
     polygons: dict  # (i, j) -> vértices (n, 2), apenas células com fluido
     metrics: dict  # nome -> array (nx, ny) com NaN fora do fluido
@@ -138,7 +137,7 @@ def _chordize(p: np.ndarray, tol: float) -> np.ndarray:
     return p
 
 
-def build_cut_cells(grid: Grid, geo: TankGeometry, resolution: int = 64) -> MeshReport:
+def build_cut_cells(grid: Grid, geo, resolution: int = 64) -> MeshReport:
     import shapely
     from shapely.geometry.polygon import orient
 
@@ -204,7 +203,7 @@ def build_cut_cells(grid: Grid, geo: TankGeometry, resolution: int = 64) -> Mesh
             metrics[k][a, b] = m[k]
         metrics["area_fraction"][a, b] = m["area"] / (grid.dx * grid.dy)
 
-    stair = geo.tank_mask(grid.xc, grid.yc) & ~geo.channel_mask(grid.xc, grid.yc)
+    stair = geo.solver_fluid_mask(grid.xc, grid.yc)
     rep = MeshReport(grid, geo, kind, polygons, metrics, stair)
     rep.stats = _statistics(rep, n_multi)
     rep.warnings = _warnings(rep)
@@ -257,9 +256,9 @@ def _warnings(rep: MeshReport) -> list[str]:
     err = rep.stats["erro de área da escada [%]"]
     if abs(err) > 2.0:
         w.append(f"erro de área da escada = {err:+.2f}% (refine a malha)")
-    for nz in rep.geometry.inlets:
-        if not (nz.region.contains(rep.grid.xc, rep.grid.yc) & rep.stair_fluid).any():
-            w.append("um bocal de injeção não tem nenhuma célula de fluido")
+    for label, mask_fn in rep.geometry.required_regions():
+        if not (mask_fn(rep.grid.xc, rep.grid.yc) & rep.stair_fluid).any():
+            w.append(f"{label}: nenhuma célula de fluido (refine a malha)")
     return w
 
 
@@ -279,6 +278,16 @@ def format_statistics(rep: MeshReport) -> str:
 
 
 # --------------------------------------------------------------------- figuras
+def _shape_boundaries(shape):
+    """Contornos (x, y) de um polígono/multipolígono shapely."""
+    geoms = getattr(shape, "geoms", [shape])
+    out = []
+    for gm in geoms:
+        out.append(np.asarray(gm.exterior.coords).T)
+        out += [np.asarray(r.coords).T for r in gm.interiors]
+    return out
+
+
 def plot_mesh_report(rep: MeshReport, out_dir, prefix: str = "mesh", show: bool = False) -> list:
     import pathlib
 
@@ -293,55 +302,41 @@ def plot_mesh_report(rep: MeshReport, out_dir, prefix: str = "mesh", show: bool 
     files = []
 
     # 1) domínio -------------------------------------------------------------
-    fig, ax = plt.subplots(figsize=(6, 6))
+    fig, ax = plt.subplots(figsize=geo.domain_figsize)
     ax.add_patch(Rectangle((g.x0, g.y0), g.lx, g.ly, fill=False, ls="--", ec="gray"))
-    ax.add_patch(CirclePatch((0, 0), geo.radius, fc="#cfe3f7", ec="k", lw=1.5, label="moderador"))
-    ax.add_patch(CirclePatch((0, 0), geo.core_radius, fill=False, ec="tab:orange", ls="--",
-                             label="núcleo (fonte J0)"))
-    for k, c in enumerate(geo.channels):
-        ax.add_patch(CirclePatch((c.x, c.y), c.r, fc="0.45", ec="k", lw=0.4,
-                                 label="canais de refrigerante" if k == 0 else None))
-    for k, nz in enumerate(geo.inlets):
-        r = nz.region
-        ax.add_patch(CirclePatch((r.x, r.y), r.r, fc="cyan", ec="b",
-                                 label="bocais de injeção" if k == 0 else None))
-        ax.annotate("", (r.x + 0.25 * nz.direction[0], r.y + 0.25 * nz.direction[1]), (r.x, r.y),
-                    arrowprops=dict(arrowstyle="->", color="b", lw=1.5))
-    o = geo.outlet
-    ax.add_patch(CirclePatch((o.x, o.y), o.r, fc="lime", ec="g", label="saída"))
-    ax.annotate("g", (-1.0, -0.65), (-1.0, -0.35), ha="center",
-                arrowprops=dict(arrowstyle="->", lw=1.5))
+    geo.plot_domain(ax)
     ax.set_xlim(g.x0, g.x0 + g.lx)
     ax.set_ylim(g.y0, g.y0 + g.ly)
     ax.set_aspect("equal")
     ax.legend(loc="upper left", fontsize=7, framealpha=0.9)
-    ax.set_title(f"Domínio: tanque R = {geo.radius:g}, {len(geo.channels)} canais")
+    ax.set_title(f"Domínio: {geo.describe()}")
     fig.tight_layout()
     f = out / f"{prefix}_domain.png"
     fig.savefig(f, dpi=150)
     files.append(f)
 
     # 2) malha ---------------------------------------------------------------
-    fig2, axes = plt.subplots(1, 2, figsize=(12, 6))
+    fig2, axes = plt.subplots(1, 2, figsize=geo.grid_figsize)
     xs = g.x0 + np.arange(g.nx + 1) * g.dx
     ys = g.y0 + np.arange(g.ny + 1) * g.dy
     keys = list(rep.polygons)
     polys = [rep.polygons[k] for k in keys]
     oq = np.array([rep.metrics["orthogonal_quality"][k] for k in keys])
     cut = np.array([rep.kind[k] == 2 for k in keys])
-    zoom = (0.35, 1.02, 0.25, 0.92)
+    zoom = geo.zoom_box
+    boundary = _shape_boundaries(geo.fluid_shape())
     for ax, lw, title in ((axes[0], 0.15, "malha completa"), (axes[1], 0.6, "detalhe: parede e canais")):
         segs = [[(x, ys[0]), (x, ys[-1])] for x in xs] + [[(xs[0], y), (xs[-1], y)] for y in ys]
         ax.add_collection(LineCollection(segs, colors="0.8", lw=lw * 0.6))
-        pc = PolyCollection([p for p, c in zip(polys, cut) if c], array=oq[cut], cmap="viridis_r",
-                            clim=(0, 1), edgecolors="k", linewidths=lw)
+        pc = PolyCollection([p for p, c in zip(polys, cut) if c], array=oq[cut] if cut.any() else None,
+                            cmap="viridis_r", clim=(0, 1), edgecolors="k", linewidths=lw)
         ax.add_collection(pc)
         ax.add_collection(PolyCollection([p for p, c in zip(polys, cut) if not c], facecolors="none",
                                          edgecolors="0.35", linewidths=lw * 0.6))
         ax.contour(g.xc[:, 0], g.yc[0, :], rep.stair_fluid.T.astype(float), [0.5], colors="r",
                    linewidths=lw * 1.5)
-        th = np.linspace(0, 2 * np.pi, 400)
-        ax.plot(geo.radius * np.cos(th), geo.radius * np.sin(th), "b-", lw=lw)
+        for bx, by in boundary:
+            ax.plot(bx, by, "b-", lw=lw)
         ax.set_aspect("equal")
         ax.set_title(title)
     axes[0].set_xlim(g.x0, g.x0 + g.lx)
@@ -350,7 +345,8 @@ def plot_mesh_report(rep: MeshReport, out_dir, prefix: str = "mesh", show: bool 
                                 fill=False, ec="m", lw=1.5))
     axes[1].set_xlim(zoom[0], zoom[1])
     axes[1].set_ylim(zoom[2], zoom[3])
-    fig2.colorbar(pc, ax=axes, shrink=0.8, label="qualidade ortogonal das cut-cells")
+    if cut.any():
+        fig2.colorbar(pc, ax=axes, shrink=0.8, label="qualidade ortogonal das cut-cells")
     axes[1].plot([], [], "r-", label="parede em escada (usada pelo solver)")
     axes[1].plot([], [], "b-", label="geometria exata")
     axes[1].legend(loc="lower left", fontsize=8)
