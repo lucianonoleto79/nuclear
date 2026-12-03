@@ -33,7 +33,8 @@ pressurizada).
 
 1. **Tanque moderador de PHWR** — *implementado* (`cases/moderator_tank.py`).
 2. Piscina de reator de pesquisa (tipo TRIGA): pluma térmica do núcleo,
-   estratificação e transiente de calor de decaimento.
+   estratificação e transiente de calor de decaimento — *implementado, ainda
+   não testado de ponta a ponta* (`cases/pool_triga.py`, ver abaixo).
 3. Circuito retangular de circulação natural: inversões de fluxo, comparação
    com modelo 1D (lembra o acoplamento 0D/3D e a circulação natural do CAREM).
 4. Vareta de combustível em r–z: condução conjugada pastilha/gap/revestimento
@@ -206,6 +207,33 @@ python cases/moderator_tank.py --grid-study --ri 1 --yes
 Figuras, resíduos (`*_residuals.csv`) e `moderator_results.json` são gravados
 em `results/`. Os casos de verificação aceitam `--monitor` para mostrar o log de
 resíduos e a curva de convergência.
+
+## Proposta 2: piscina tipo TRIGA (ainda não testada)
+
+Corte vertical 2D de uma piscina com núcleo poroso aquecido (arrasto de Darcy),
+superfície livre sem atrito e circuito de resfriamento opcional. Escala de
+pluma térmica plana: `U = (g β P'/(ρ c_p))^(1/3)`, `ΔT_ref = P'/(ρ c_p U W)`,
+parâmetros `Re = U W/ν` e `Pr`. Calor de decaimento pela correlação de
+Way-Wigner (aproximada). `nuclear_cfd.pool.physical_scales` converte dados
+físicos nessas escalas, com propriedades da água aproximadas.
+
+Cenários: `operacao`, `desligamento` e `perda_resfriamento`. Sequência sugerida:
+
+```bash
+python cases/pool_triga.py --mesh-only
+```
+
+```bash
+python cases/pool_triga.py --scenario operacao --t-end 300 --save-state results/pool_operacao.npz
+```
+
+```bash
+python cases/pool_triga.py --scenario perda_resfriamento --initial results/pool_operacao.npz --t-end 600
+```
+
+**Pendências:** rodar os cenários, conferir a estabilidade e o balanço de
+energia, escolher `--t-end` e `--t-ref-s`, e acrescentar testes e a seção do
+tutorial.
 
 ## Tutorial
 
