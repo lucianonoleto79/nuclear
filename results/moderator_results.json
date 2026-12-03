@@ -1,0 +1,50 @@
+[
+  {
+    "t": 150.0,
+    "T_max_moderador": 1.6663068355200639,
+    "T_media_moderador": 0.471370479259743,
+    "T_saida_mistura": 1.0000201977395025,
+    "calor_removido/potencia": 1.000000040596708,
+    "desbalanco_energia_max/potencia": 1.6170000237592284e-12,
+    "max_div": 4.973799150320701e-14,
+    "Ri": 0.1,
+    "n": 128,
+    "Re": 200.0,
+    "Pr": 3.0,
+    "T_max_media_janela_final": 1.6663068334137718,
+    "T_max_oscilacao_janela_final": 1.0678416595411022e-08,
+    "T_saida_media_janela_final": 1.000020197115324
+  },
+  {
+    "t": NaN,
+    "T_max_moderador": NaN,
+    "T_media_moderador": NaN,
+    "T_saida_mistura": NaN,
+    "calor_removido/potencia": NaN,
+    "desbalanco_energia_max/potencia": NaN,
+    "max_div": NaN,
+    "Ri": 1.0,
+    "n": 128,
+    "Re": 200.0,
+    "Pr": 3.0,
+    "T_max_media_janela_final": NaN,
+    "T_max_oscilacao_janela_final": NaN,
+    "T_saida_media_janela_final": NaN
+  },
+  {
+    "t": NaN,
+    "T_max_moderador": NaN,
+    "T_media_moderador": NaN,
+    "T_saida_mistura": NaN,
+    "calor_removido/potencia": NaN,
+    "desbalanco_energia_max/potencia": NaN,
+    "max_div": NaN,
+    "Ri": 10.0,
+    "n": 128,
+    "Re": 200.0,
+    "Pr": 3.0,
+    "T_max_media_janela_final": NaN,
+    "T_max_oscilacao_janela_final": NaN,
+    "T_saida_media_janela_final": NaN
+  }
+]
