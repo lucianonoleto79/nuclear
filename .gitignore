@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 results/*.log
+docs/tutorial/*.aux
+docs/tutorial/*.log
+docs/tutorial/*.toc
+docs/tutorial/*.out

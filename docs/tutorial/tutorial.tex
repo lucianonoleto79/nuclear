@@ -2,7 +2,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage[brazil]{babel}
-\usepackage{lmodern}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
 \usepackage[margin=2.3cm]{geometry}
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
@@ -121,21 +121,109 @@ em que $s$ é a injeção ($s>0$) ou extração ($s<0$) de massa nos bocais, $q$
 fonte volumétrica de calor e o termo de Brinkman ($\chi=1$ em regiões
 penalizadas, $\eta\to0$) impõe a velocidade dos jatos.
 
-\subsection{Discretização}
+\subsection{Método numérico}
+
+\paragraph{É volumes finitos?} Em boa parte, sim. O código usa a discretização
+conservativa na \textbf{malha deslocada MAC} (\emph{Marker-and-Cell}) de Harlow e
+Welch~\cite{harlow1965}. Em malha cartesiana uniforme ela equivale a um método de
+\textbf{volumes finitos}~\cite{patankar1980,ferziger2002}: continuidade, Poisson e
+energia são balanços de fluxo nas faces de cada célula, e o momento é escrito em
+forma conservativa nos volumes de controle deslocados. Não é, porém, um código de
+volumes finitos geral (não estruturado, com todas as variáveis no centro e
+algoritmos SIMPLE/PISO implícitos), como o OpenFOAM ou o Fluent.
+
+\paragraph{Malha e variáveis.} A malha é cartesiana uniforme, com uma camada de
+células fantasmas para as condições de contorno. Pressão $p$ e temperatura $T$
+ficam nos centros das células; $u$, nas faces verticais; $v$, nas horizontais.
+Massa, pressão e energia usam a própria célula como volume de controle; $u$ e $v$
+usam volumes deslocados meia célula, centrados nas faces. O arranjo deslocado
+acopla naturalmente pressão e velocidade e dispensa a interpolação de Rhie--Chow
+dos arranjos colocalizados~\cite{ferziger2002}.
+
+\paragraph{Continuidade e Poisson (volumes finitos).} A divergência numa célula é a
+soma dos fluxos pelas quatro faces,
+\[
+(\nabla\cdot\mathbf{u})_{i,j} = \frac{u_{i}-u_{i-1}}{\Delta x} + \frac{v_{j}-v_{j-1}}{\Delta y},
+\]
+e o laplaciano de 5 pontos é a soma dos fluxos de gradiente pelas faces. Nas
+paredes em escada a face é \emph{fechada}: seu coeficiente é zero e a velocidade
+nela é imposta exatamente nula, ou seja, fluxo nulo naquela face do volume de
+controle.
+
+\paragraph{Energia (volumes finitos).} Para cada célula de volume $V$,
+\[
+T_i^{n+1} = T_i^{n} + \Delta t\left[-\frac{1}{V}\sum_{f} F_f + q_i + \text{fontes}\right],
+\qquad
+F_f = \left[u_f T_f - \alpha\,(\nabla T)_f\cdot\mathbf{n}_f\right] A_f .
+\]
+O valor de face mistura diferença central (2ª ordem) e \emph{upwind} (1ª ordem):
+\[
+T_f = \tfrac12\,(T_L+T_R) + \gamma\,\operatorname{sinal}(u_f)\,\tfrac12\,(T_L-T_R).
+\]
+O fluxo que sai de uma célula entra na vizinha, e por isso a energia é conservada
+exatamente: o balanço global fecha em cerca de $10^{-12}$ da potência.
+
+\paragraph{Momento (forma conservativa).} Segue o esquema de Griebel, Dornseifer e
+Neunhoeffer~\cite{griebel1998}. A convecção é escrita como diferença de fluxos,
+com o termo híbrido \emph{donor-cell}:
+\[
+\left[\frac{\partial (u^2)}{\partial x}\right]_{i}
+ \approx \frac{\bar u_{E}^2-\bar u_{W}^2}{\Delta x}
+ + \frac{\gamma}{\Delta x}\left(|\bar u_E|\,\frac{u_i-u_{i+1}}{2}
+ - |\bar u_W|\,\frac{u_{i-1}-u_i}{2}\right),
+\]
+com $\bar u_E=(u_i+u_{i+1})/2$ e $\bar u_W=(u_{i-1}+u_i)/2$; o termo cruzado
+$\partial(uv)/\partial y$ é análogo. Nos volumes de controle deslocados, isso é um
+balanço de fluxos. A difusão usa o laplaciano de 5 pontos. O empuxo
+de Boussinesq ($b\,T$ interpolado na face de $v$) e a penalização de Brinkman nos
+bocais~\cite{angot1999} entram como termos volumétricos.
+
+\paragraph{Acoplamento pressão--velocidade: projeção de Chorin.} O método de passo
+fracionado não incremental~\cite{chorin1968} tem quatro etapas por passo:
+\begin{enumerate}
+\item preditor explícito, sem gradiente de pressão:
+      $\mathbf{u}^* = \mathbf{u}^n + \Delta t\,[-(\mathbf{u}\cdot\nabla)\mathbf{u}
+      + \nu\nabla^2\mathbf{u} + b\,T\,\hat{\mathbf{e}}_y]^n$;
+\item penalização de Brinkman implícita nos bocais:
+      $\mathbf{u}^* \leftarrow (\mathbf{u}^* + k\chi\,\mathbf{u}_{\text{alvo}})/(1+k\chi)$,
+      com $k=\Delta t/\eta$;
+\item Poisson: $\nabla^2\phi = (\nabla\cdot\mathbf{u}^* - s)/\Delta t$. A matriz
+      esparsa é fatorada uma única vez (LU, \texttt{scipy.sparse.linalg.splu}) e
+      cada passo só faz substituição direta e retroativa. Em cada região de fluido
+      conexa, fixa-se $\phi$ numa célula e retira-se a média do lado direito
+      (problema de Neumann puro);
+\item correção: $\mathbf{u}^{n+1} = \mathbf{u}^* - \Delta t\,\nabla\phi$, o que
+      resulta em $\nabla\cdot\mathbf{u}^{n+1} = s$ até o arredondamento.
+\end{enumerate}
+
+\paragraph{Tempo, estabilidade e precisão.}
 \begin{itemize}
-  \item Malha MAC: pressão e temperatura nos centros, $u$ e $v$ nas faces.
-  \item Passo fracionado de Chorin: preditor explícito, Poisson
-        $\nabla^2\phi = (\nabla\cdot\mathbf{u}^* - s)/\Delta t$ e correção
-        $\mathbf{u}^{n+1} = \mathbf{u}^* - \Delta t\nabla\phi$.
-  \item Advecção híbrida central/\emph{donor-cell} (Griebel et~al., 1998), com
-        parâmetro $\gamma \geq \max(|u|\Delta t/\Delta x)$.
-  \item Energia em forma de fluxo (conservativa).
-  \item Paredes curvas em ``escada'': as faces entre fluido e sólido são
-        \emph{fechadas} na Poisson (coeficiente nulo) e têm velocidade
-        exatamente zero. Isso garante conservação de massa e de energia até o
-        erro de arredondamento.
-  \item $\Delta t$ limitado por CFL e pela difusão explícita.
+\item \textbf{Tempo:} Euler explícito, de 1ª ordem. A projeção não incremental
+      acrescenta um erro de separação de 1ª ordem em $\Delta t$.
+\item \textbf{$\Delta t$:} o menor entre o limite de CFL (0,4--0,5) e o limite da
+      difusão explícita,
+      $\Delta t \le 0{,}4\,/\,[\max(\nu,\alpha)\,(\Delta x^{-2}+\Delta y^{-2})]$.
+      O parâmetro híbrido é o menor valor estável~\cite{griebel1998},
+      $\gamma = \min(1,\,1{,}2\max(|u|\Delta t/\Delta x,\,|v|\Delta t/\Delta y))$.
+\item \textbf{Espaço:} entre 1ª e 2ª ordem, por causa da difusão numérica do termo
+      \emph{donor-cell}. Na cavidade com tampa a Re = 400, o erro cai de 0,038
+      ($96^2$) para 0,028 ($128^2$).
+\item \textbf{Paredes curvas:} em escada (células cujo centro está no fluido), o
+      que é de 1ª ordem na posição da parede. As cut-cells do gerador de malha
+      servem só para avaliar a geometria; o solver não as usa.
 \end{itemize}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll@{}}\toprule
+Aspecto & \texttt{nuclear\_cfd} & OpenFOAM / Fluent (típico) \\ \midrule
+Malha & cartesiana uniforme, deslocada & não estruturada, ajustada ao corpo \\
+Arranjo & MAC deslocado & colocalizado, com Rhie--Chow \\
+Pressão--velocidade & projeção de Chorin, explícita & SIMPLE/PISO/PIMPLE, implícitos \\
+Tempo & Euler explícito & implícito (Euler, Crank--Nicolson) \\
+Turbulência & nenhuma (laminar) & RANS/LES \\ \bottomrule
+\end{tabular}
+\caption{Comparação com códigos de volumes finitos de uso geral.}
+\end{table}
 
 \subsection{O caso do moderador}
 Escalas: raio do tanque $R$, velocidade do jato $U_j$ e
@@ -343,17 +431,35 @@ Para geometrias curvas, descreva-as em \texttt{geometry.py} (círculos) e use
 \end{itemize}
 
 %======================================================================
-\section*{Referências}
-\begin{itemize}
-\item U.~Ghia, K.~N.~Ghia, C.~T.~Shin (1982), \emph{J.\ Comput.\ Phys.}\ 48, 387--411.
-\item G.~de Vahl Davis (1983), \emph{Int.\ J.\ Numer.\ Methods Fluids} 3, 249--264.
-\item M.~Griebel, T.~Dornseifer, T.~Neunhoeffer (1998), \emph{Numerical Simulation
-      in Fluid Dynamics: A Practical Introduction}, SIAM.
-\item Ansys Fluent User's Guide, seção ``Mesh Requirements and Considerations''
-      e Ansys Help, ``Orthogonal Quality''.
-\item S.~F.~Corzo, D.~E.~Ramajo, N.~M.~Nigro, estudos de CFD do tanque moderador
-      de PHWR (\emph{Applied Thermal Engineering}, 2015 e 2016); registro
-      \url{https://ri.conicet.gov.ar/handle/11336/38227}.
-\end{itemize}
+\begin{thebibliography}{99}
+\bibitem{harlow1965} F.~H.~Harlow, J.~E.~Welch. Numerical calculation of
+  time-dependent viscous incompressible flow of fluid with free surface.
+  \emph{Physics of Fluids} 8 (1965) 2182--2189.
+\bibitem{chorin1968} A.~J.~Chorin. Numerical solution of the Navier--Stokes
+  equations. \emph{Mathematics of Computation} 22 (1968) 745--762.
+\bibitem{griebel1998} M.~Griebel, T.~Dornseifer, T.~Neunhoeffer.
+  \emph{Numerical Simulation in Fluid Dynamics: A Practical Introduction}.
+  SIAM, Philadelphia, 1998.
+\bibitem{patankar1980} S.~V.~Patankar. \emph{Numerical Heat Transfer and Fluid
+  Flow}. Hemisphere, 1980.
+\bibitem{ferziger2002} J.~H.~Ferziger, M.~Peri\'c. \emph{Computational Methods
+  for Fluid Dynamics}. 3.\ ed., Springer, 2002.
+\bibitem{angot1999} P.~Angot, C.-H.~Bruneau, P.~Fabrie. A penalization method
+  to take into account obstacles in incompressible viscous flows.
+  \emph{Numerische Mathematik} 81 (1999) 497--520.
+\bibitem{ghia1982} U.~Ghia, K.~N.~Ghia, C.~T.~Shin. High-Re solutions for
+  incompressible flow using the Navier--Stokes equations and a multigrid method.
+  \emph{Journal of Computational Physics} 48 (1982) 387--411.
+\bibitem{devahldavis1983} G.~de Vahl Davis. Natural convection of air in a square
+  cavity: a bench mark numerical solution. \emph{International Journal for
+  Numerical Methods in Fluids} 3 (1983) 249--264.
+\bibitem{fluent} Ansys Fluent User's Guide, ``Mesh Requirements and
+  Considerations''; Ansys Help, ``Orthogonal Quality''.
+\bibitem{corzo} S.~F.~Corzo, D.~E.~Ramajo, N.~M.~Nigro. Estudos de CFD do tanque
+  moderador de PHWR, \emph{Applied Thermal Engineering} (2015 e 2016); registro
+  \url{https://ri.conicet.gov.ar/handle/11336/38227}.
+\end{thebibliography}
+\noindent\small\emph{Nota:} os dados bibliográficos (volume, páginas) foram
+escritos de memória e devem ser conferidos nas fontes antes de citação formal.
 
 \end{document}
