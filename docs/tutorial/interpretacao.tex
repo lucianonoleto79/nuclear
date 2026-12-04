@@ -1,0 +1,41 @@
+\paragraph{Interpretação.}\label{sec:interpretacao}
+\begin{itemize}
+\item \textbf{Ri = 0,1 (convecção forçada).} Os jatos sobem junto à parede, se
+  encontram no topo e descem pelo centro do tanque, contra o empuxo, em direção à
+  saída no fundo. O fluido mais quente ($T^*_{\max}\approx3{,}4$) fica numa coluna
+  central, logo acima da saída, onde se junta o calor recolhido ao longo da
+  descida. O escoamento fica praticamente estacionário: a $T^*$ de saída chega a
+  1 por volta de $t^*\approx40$, e a oscilação de $T^*_{\max}$ na janela final é de
+  só 0,025. Depois de $t^*\approx26$ basta uma iteração SIMPLEC por passo.
+\item \textbf{Ri = 1 e Ri = 10 (convecção mista e natural).} O empuxo vence os
+  jatos. A água fria injetada, mais densa, não chega ao topo: desce junto à parede
+  e vai direto para a saída, num curto-circuito pela metade inferior. Acima da
+  cota dos bocais ($y\approx0$ em Ri = 10 e $y\approx0{,}25R$ em Ri = 1)
+  forma-se uma \textbf{camada quente estavelmente estratificada}, com
+  $T^*\approx11$--12. Essa camada só perde calor para a região fria por difusão e
+  por arrasto lento na interface. Daí três consequências:
+  (i)~o transiente térmico é longo, e mesmo em $t^*=600$ a $T^*_{\max}$ ainda sobe
+  devagar (+0,35 nos últimos 120 $t^*$ em Ri = 1, +0,39 em Ri = 10), contra
+  $t^*\approx40$ em Ri = 0,1;
+  (ii)~a temperatura máxima é cerca de 3,5 vezes maior que em Ri = 0,1;
+  (iii)~a temperatura média do tanque ($\bar T^*\approx5$--6) fica muito acima da
+  de saída, porque o fluido que sai é o que passou pelo curto-circuito frio.
+\item \textbf{Ri = 1 $\times$ Ri = 10.} Os dois casos são parecidos; em Ri = 10 a
+  interface fica mais baixa e a camada quente é um pouco mais fria
+  ($T^*_{\max}=11{,}1$ contra 11,8). O passo de tempo é menor em Ri = 10 (as
+  velocidades de empuxo são maiores), por isso o caso leva cerca de duas vezes mais
+  passos.
+\item \textbf{Consequência de projeto (qualitativa).} A margem de subresfriamento
+  local depende de qual mecanismo domina. Quando o empuxo vence, o ponto quente
+  migra para o topo do tanque e fica muito acima da temperatura de saída. A
+  temperatura de saída sozinha não basta para avaliar o moderador.
+\item \textbf{Conservação.} Em todos os casos a $T^*$ de saída tende a 1 e o
+  desbalanço global de energia por passo fica entre $10^{-11}$ e $2\times10^{-7}$ da
+  potência. A divergência discreta depois da correção de pressão é da ordem de
+  $10^{-13}$.
+\end{itemize}
+Os valores absolutos ($T^*_{\max}$) dependem da malha (cerca de 8\% entre $96^2$ e
+$128^2$ em Ri = 0,1) e do modelo dos bocais (Seção~\ref{sec:alteracoes}). Re = 200
+é várias ordens de grandeza menor que o real: num moderador turbulento, a mistura
+turbulenta reduziria muito a estratificação e os picos de temperatura. As
+conclusões aqui são sobre mecanismos, não sobre valores.

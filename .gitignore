@@ -6,4 +6,11 @@ docs/tutorial/*.aux
 docs/tutorial/*.log
 docs/tutorial/*.toc
 docs/tutorial/*.out
-results/moderator_*_residuals.csv
+# resíduos de todas as iterações dos casos transientes longos (dezenas de MB)
+results/moderator_*/03_residuos.csv
+results/pool_*/03_residuos.csv
+results/*/estado.npz
+docs/tutorial/*.lof
+results/*/checkpoint.pkl
+results/*/checkpoint.tmp
+results/*/PARAR

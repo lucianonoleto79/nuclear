@@ -1,0 +1,13 @@
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lrrrrrrrr@{}}\toprule
+Cenário & $t^*$ & $P/P_0$ & $T^*_{\max}$ & $\bar T^*$ & estratif. & $|\mathbf{u}|_{\max}$ & it./passo & desbalanço/$P_0$ \\ \midrule
+\texttt{operacao} & 150 & 1{,}0000 & 11{,}784 & 4{,}397 & 0{,}430 & 3{,}824 & 10{,}5 & $5{,}4\times10^{-10}$ \\
+\texttt{desligamento} & 150 & 0{,}0091 & 1{,}057 & 0{,}286 & -0{,}353 & 2{,}394 & 5{,}8 & $1{,}2\times10^{-11}$ \\
+\texttt{perda\_resfriamento} & 150 & 0{,}0091 & 5{,}607 & 5{,}289 & 0{,}348 & 0{,}320 & 4{,}6 & $5{,}1\times10^{-10}$ \\
+\bottomrule
+\end{tabular}
+\caption{Piscina tipo TRIGA (malha $64\times128$, Re = 500, Pr = 6). Valores no
+fim de cada simulação. Desligamento e perda de resfriamento partem do estado final
+da operação. Estratificação: $T^*$ médio nos 10\% superiores menos nos 10\%
+inferiores.}
+\end{table}

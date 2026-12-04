@@ -1,0 +1,80 @@
+========================================================================
+Cavidade diferencialmente aquecida — Ra = 1e+05, Pr = 0.71, malha 64x64
+========================================================================
+ETAPA 1: domínio e condições de contorno
+  figura: results\heated_Ra1e+05_n64\01_dominio.png
+ETAPA 2: malha (gerador mesh2d), estatísticas e métricas
+Malha 'cavidade_aquecida_64x64'
+  nós:        4225
+  elementos:  4096  (4096 quadriláteros)
+  faces:      8320  (256 no contorno)
+  área total: 1
+
+  Qualidade ortogonal:  mín = 1.0000 (Excelente),  média = 1.0000
+  Dissimetria (equiangular):    máx = 0.0000 (Excelente),  média = 0.0000
+
+  classe         OQ (faixa)   células       %    dissimetria (faixa)   células       %
+  Excelente          0,95–1      4096 100.00%                 0–0,25      4096 100.00%
+  Muito bom       0,70–0,95         0   0.00%              0,25–0,50         0   0.00%
+  Bom             0,20–0,69         0   0.00%              0,50–0,80         0   0.00%
+  Aceitável       0,15–0,20         0   0.00%              0,80–0,94         0   0.00%
+  Ruim           0,001–0,14         0   0.00%              0,95–0,97         0   0.00%
+  Inaceitável       0–0,001         0   0.00%                 0,98–1         0   0.00%
+  volumes de controle: 64 x 64;  dx = 0.015625, dy = 0.015625
+  incógnitas: u 4032, v 4032, p e T 4096 cada
+  figuras: results\heated_Ra1e+05_n64\02b_qualidade_malha.png
+  figura: results\heated_Ra1e+05_n64\02_malha.png
+========================================================================
+ETAPA 3: simulação (SIMPLEC, regime permanente)
+========================================================================
+  SIMPLEC (volumes finitos, malha desencontrada 64x64); permanente; nu = 0.71, alpha = 1, empuxo = 7.1e+04; alpha_u = 0.7, alpha_p = 1, alpha_T = 1, gamma(CDS) = 1, energia: vanleer
+  tolerância: 1.0e-06
+      iter   passo         t        x-mom        y-mom continuidade      energia  tempo(s)
+         1       1         0   0.0000e+00   0.0000e+00   0.0000e+00   7.8125e-03       1.0
+        10       1         0   8.7359e-04   7.2261e-04   1.8501e-03   2.6933e-05       2.8
+        20       1         0   4.1957e-04   3.8242e-04   5.4658e-04   1.3845e-05       4.7
+        30       1         0   2.5401e-04   2.4901e-04   3.8556e-04   9.1317e-06       6.6
+        40       1         0   1.7238e-04   1.7556e-04   3.2152e-04   6.5651e-06       8.3
+        50       1         0   1.2310e-04   1.2688e-04   2.6328e-04   4.7382e-06      12.5
+        60       1         0   8.9462e-05   9.1909e-05   2.0451e-04   3.3815e-06      16.5
+        70       1         0   6.4949e-05   6.5751e-05   1.5305e-04   2.3977e-06      19.1
+        80       1         0   4.7447e-05   4.5916e-05   1.1103e-04   1.6792e-06      21.3
+        90       1         0   3.5359e-05   3.1259e-05   8.0508e-05   1.1541e-06      23.0
+       100       1         0   2.5967e-05   2.1008e-05   5.7848e-05   7.6897e-07      24.8
+       110       1         0   1.8600e-05   1.4068e-05   4.0263e-05   4.9342e-07      27.2
+       120       1         0   1.3082e-05   9.4810e-06   2.7235e-05   3.0957e-07      29.3
+       130       1         0   9.1941e-06   6.5745e-06   1.8354e-05   2.0514e-07      30.9
+       140       1         0   6.5495e-06   4.7559e-06   1.2457e-05   1.4770e-07      36.1
+       150       1         0   4.7848e-06   3.6200e-06   8.8217e-06   1.1319e-07      38.0
+       160       1         0   3.5868e-06   2.8796e-06   6.4298e-06   8.9046e-08      39.8
+       170       1         0   2.7046e-06   2.2968e-06   4.6932e-06   7.0310e-08      41.7
+       180       1         0   2.0263e-06   1.7984e-06   3.4575e-06   5.4917e-08      43.5
+       190       1         0   1.4993e-06   1.3769e-06   2.5367e-06   4.1917e-08      45.9
+       200       1         0   1.0925e-06   1.0321e-06   1.8445e-06   3.1352e-08      47.7
+       210       1         0   7.8201e-07   7.5868e-07   1.3273e-06   2.3089e-08      49.2
+       219       1         0   5.6935e-07   5.6602e-07   9.7691e-07   1.7356e-08      50.9
+  [monitor] 219 iterações em 53.1 s
+  [monitor] resíduos: results\heated_Ra1e+05_n64\03_residuos.csv
+  [monitor] curva de convergência: results\heated_Ra1e+05_n64\03_convergencia.png
+ETAPA 4: resultados
+    Ra: 100000.0
+    Pr: 0.71
+    n: 64
+    convergiu: True
+    iteracoes: 219
+    tempo_s: 50.1
+    Nu: 4.5751393913520495
+    Nu_ref: 4.519
+    erro_Nu_%: 1.2422967769871507
+    max_div: 8.242295734817162e-13
+    residuos_finais: {'x-mom': 5.693521455104365e-07, 'y-mom': 5.660249313701148e-07, 'continuidade': 9.769104542206243e-07, 'energia': 1.735636429082712e-08}
+Arquivos do caso em results\heated_Ra1e+05_n64:
+  01_dominio.png
+  02_malha.png
+  02b_qualidade_malha.png
+  malha.json
+  03_convergencia.png
+  03_residuos.csv
+  04_resultados.png
+  resultados.json
+  simulacao.log

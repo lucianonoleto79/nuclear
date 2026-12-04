@@ -1,0 +1,16 @@
+{
+  "Re": 100,
+  "n": 64,
+  "convergiu": true,
+  "iteracoes": 514,
+  "tempo_s": 21.7,
+  "erro_max_u_vs_Ghia": 0.0032922186266957643,
+  "psi_min": -0.1030871967691409,
+  "max_div": 6.938893903907228e-15,
+  "residuos_finais": {
+    "x-mom": 6.35950266435956e-07,
+    "y-mom": 5.741941249222833e-07,
+    "continuidade": 9.973822165735225e-07,
+    "energia": 0.0
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "nome": "piscina_64x128",
+  "nos": 8385,
+  "elementos": 8192,
+  "tipos": {
+    "quadriláteros": 8192
+  },
+  "faces": 16576,
+  "faces_contorno": 384,
+  "area_total": 2.0,
+  "qualidade_ortogonal": {
+    "definicao": "slide",
+    "min": 1.0,
+    "media": 1.0,
+    "max": 1.0,
+    "classe_minimo": "Excelente",
+    "faixas": {
+      "Excelente": {
+        "n": 8192,
+        "%": 100.0
+      },
+      "Muito bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Aceitável": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Ruim": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Inaceitável": {
+        "n": 0,
+        "%": 0.0
+      }
+    },
+    "pior_celula": {
+      "indice": 0,
+      "centroide": [
+        0.0078125,
+        0.0078125
+      ]
+    }
+  },
+  "dissimetria": {
+    "definicao": "equiangular normalizada",
+    "min": 0.0,
+    "media": 0.0,
+    "max": 0.0,
+    "classe_maximo": "Excelente",
+    "faixas": {
+      "Excelente": {
+        "n": 8192,
+        "%": 100.0
+      },
+      "Muito bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Aceitável": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Ruim": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Inaceitável": {
+        "n": 0,
+        "%": 0.0
+      }
+    },
+    "pior_celula": {
+      "indice": 0,
+      "centroide": [
+        0.0078125,
+        0.0078125
+      ]
+    }
+  },
+  "volumes_de_controle": {
+    "nx": 64,
+    "ny": 128,
+    "dx": 0.015625,
+    "dy": 0.015625,
+    "incognitas_u": 8064,
+    "incognitas_v": 8128,
+    "incognitas_p_T": 8192
+  }
+}
