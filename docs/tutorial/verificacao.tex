@@ -1,0 +1,15 @@
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}llrll@{}}\toprule
+Teste & Malha & Iterações & Resultado & $\max|\nabla\cdot\mathbf{u}-s|$ \\ \midrule
+Cavidade com tampa, Re = 100 (Ghia et~al.) & $64^2$ & 514 & erro máx.\ em $u$: 0{,}003 & $6{,}9\times10^{-15}$ \\
+Cavidade com tampa, Re = 400 (Ghia et~al.) & $128^2$ & 1320 & erro máx.\ em $u$: 0{,}003 & $1{,}5\times10^{-14}$ \\
+Cavidade aquecida, Ra = $10^3$ (de Vahl Davis) & $64^2$ & 607 & Nu = 1{,}117 (ref{,}\ 1{,}118, -0{,}1\%) & $4{,}3\times10^{-14}$ \\
+Cavidade aquecida, Ra = $10^4$ (de Vahl Davis) & $64^2$ & 365 & Nu = 2{,}251 (ref{,}\ 2{,}243, +0{,}3\%) & $2{,}3\times10^{-13}$ \\
+Cavidade aquecida, Ra = $10^5$ (de Vahl Davis) & $64^2$ & 219 & Nu = 4{,}575 (ref{,}\ 4{,}519, +1{,}2\%) & $8{,}2\times10^{-13}$ \\
+Cavidade aquecida, Ra = $10^6$ (de Vahl Davis) & $128^2$ & 763 & Nu = 8{,}913 (ref{,}\ 8{,}800, +1{,}3\%) & $3{,}6\times10^{-12}$ \\
+Moderador: balanço de energia & $128^2$ & --- & desbalanço $\le$ $1{,}8\times10^{-7}$ da potência & $1{,}8\times10^{-13}$ \\
+\bottomrule
+\end{tabular}
+\caption{Verificação do solver SIMPLEC. Cavidades em regime permanente com
+tolerância $10^{-6}$ em todos os resíduos; ``iterações'' são iterações SIMPLEC.}
+\end{table}

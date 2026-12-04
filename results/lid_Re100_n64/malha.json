@@ -1,0 +1,100 @@
+{
+  "nome": "cavidade_64x64",
+  "nos": 4225,
+  "elementos": 4096,
+  "tipos": {
+    "quadriláteros": 4096
+  },
+  "faces": 8320,
+  "faces_contorno": 256,
+  "area_total": 1.0,
+  "qualidade_ortogonal": {
+    "definicao": "slide",
+    "min": 1.0,
+    "media": 1.0,
+    "max": 1.0,
+    "classe_minimo": "Excelente",
+    "faixas": {
+      "Excelente": {
+        "n": 4096,
+        "%": 100.0
+      },
+      "Muito bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Aceitável": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Ruim": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Inaceitável": {
+        "n": 0,
+        "%": 0.0
+      }
+    },
+    "pior_celula": {
+      "indice": 0,
+      "centroide": [
+        0.0078125,
+        0.0078125
+      ]
+    }
+  },
+  "dissimetria": {
+    "definicao": "equiangular normalizada",
+    "min": 0.0,
+    "media": 0.0,
+    "max": 0.0,
+    "classe_maximo": "Excelente",
+    "faixas": {
+      "Excelente": {
+        "n": 4096,
+        "%": 100.0
+      },
+      "Muito bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Aceitável": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Ruim": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Inaceitável": {
+        "n": 0,
+        "%": 0.0
+      }
+    },
+    "pior_celula": {
+      "indice": 0,
+      "centroide": [
+        0.0078125,
+        0.0078125
+      ]
+    }
+  },
+  "volumes_de_controle": {
+    "nx": 64,
+    "ny": 64,
+    "dx": 0.015625,
+    "dy": 0.015625,
+    "incognitas_u": 4032,
+    "incognitas_v": 4032,
+    "incognitas_p_T": 4096
+  }
+}

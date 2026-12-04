@@ -30,7 +30,7 @@ from scipy.special import j0
 
 from .geometry import TankGeometry
 from .grid import Grid
-from .solver import Solver
+from .solver import SimplecSolver
 
 J0_FIRST_ZERO = 2.404825557695773
 
@@ -50,13 +50,15 @@ class ModeratorConfig:
     jet_angle_deg: float = 90.0  # 0 = horizontal para dentro; 90 = vertical para cima
     outlet_radius: float = 0.08
     margin: float = 0.08  # folga entre o tanque e a caixa computacional
-    cfl: float = 0.4
-    gamma_min: float = 0.0
+    cfl: float = 2.0  # Courant do passo implícito (dt = cfl h / |u|max)
+    dt_max: float = 0.1
+    n_outer: int = 20  # iterações SIMPLEC máximas por passo
+    tol_outer: float = 1e-4
 
 
 @dataclass
 class ModeratorCase:
-    solver: Solver
+    solver: SimplecSolver
     cfg: ModeratorConfig
     fluid: np.ndarray  # células de moderador (fluido)
     channels: np.ndarray  # células dos canais
@@ -69,14 +71,17 @@ class ModeratorCase:
 def build_moderator(cfg: ModeratorConfig | None = None) -> ModeratorCase:
     cfg = cfg or ModeratorConfig()
     L = 2.0 * (1.0 + cfg.margin)
-    g = Grid(cfg.n, cfg.n, L, L, -L / 2, -L / 2)
-    s = Solver(
+    g = Grid.generate(cfg.n, cfg.n, L, L, -L / 2, -L / 2, name=f"moderador_{cfg.n}x{cfg.n}")
+    s = SimplecSolver(
         g,
         nu=1.0 / cfg.re,
         alpha=1.0 / (cfg.re * cfg.pr),
         buoyancy=cfg.ri,
         cfl=cfg.cfl,
-        gamma_min=cfg.gamma_min,
+        dt=cfg.dt_max,
+        n_outer=cfg.n_outer,
+        tol_outer=cfg.tol_outer,
+        energy=True,
     )
     x, y = g.xc, g.yc
     r = np.hypot(x, y)
@@ -90,7 +95,7 @@ def build_moderator(cfg: ModeratorConfig | None = None) -> ModeratorCase:
     channels = geo.channel_mask(x, y)
     fluid = tank & ~channels
 
-    s.solid = ~fluid  # exterior e canais: velocidade nula
+    s.solid = ~fluid  # exterior e canais: faces de velocidade fixadas em zero
     s.insulated = ~tank  # exterior: fora do domínio térmico (parede adiabática)
 
     # bocais de injeção e saída (células cujo centro cai na região)
@@ -107,14 +112,9 @@ def build_moderator(cfg: ModeratorConfig | None = None) -> ModeratorCase:
     s.s[outlet] = -q_total / (outlet.sum() * A)
     s.T_in = 0.0
 
-    # velocidade-alvo nos bocais (penalização de Brinkman)
+    # bocais: fonte de massa com quantidade de movimento (velocidade do jato U_j = 1)
     for m, (ux, uy) in inlets:
-        mu = (m[:-1, :] | m[1:, :]).astype(float)
-        mv = (m[:, :-1] | m[:, 1:]).astype(float)
-        s.chi_u_extra = np.maximum(s.chi_u_extra, mu)
-        s.chi_v_extra = np.maximum(s.chi_v_extra, mv)
-        s.u_target = np.where(mu > 0, ux, s.u_target)
-        s.v_target = np.where(mv > 0, uy, s.v_target)
+        s.u_in[m], s.v_in[m] = ux, uy
 
     # fontes de calor: P = vazão total (T*_saída = 1 em regime permanente)
     power = q_total
@@ -128,7 +128,7 @@ def build_moderator(cfg: ModeratorConfig | None = None) -> ModeratorCase:
 
 def summary(case: ModeratorCase) -> dict:
     s = case.solver
-    T = s.T[1:-1, 1:-1]
+    T = s.T
     d = s.diag
     n = len(d.time)
     k = max(1, n // 10)

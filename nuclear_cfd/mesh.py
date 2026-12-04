@@ -288,34 +288,20 @@ def _shape_boundaries(shape):
     return out
 
 
-def plot_mesh_report(rep: MeshReport, out_dir, prefix: str = "mesh", show: bool = False) -> list:
+def plot_mesh_report(rep: MeshReport, grid_file, quality_file, show: bool = False) -> list:
+    """Figuras das cut-cells: malha (completa + detalhe) e histogramas das métricas."""
     import pathlib
 
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection, PolyCollection
-    from matplotlib.patches import Circle as CirclePatch
     from matplotlib.patches import Rectangle
 
-    out = pathlib.Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    grid_file, quality_file = pathlib.Path(grid_file), pathlib.Path(quality_file)
+    grid_file.parent.mkdir(parents=True, exist_ok=True)
     g, geo = rep.grid, rep.geometry
     files = []
 
-    # 1) domínio -------------------------------------------------------------
-    fig, ax = plt.subplots(figsize=geo.domain_figsize)
-    ax.add_patch(Rectangle((g.x0, g.y0), g.lx, g.ly, fill=False, ls="--", ec="gray"))
-    geo.plot_domain(ax)
-    ax.set_xlim(g.x0, g.x0 + g.lx)
-    ax.set_ylim(g.y0, g.y0 + g.ly)
-    ax.set_aspect("equal")
-    ax.legend(loc="upper left", fontsize=7, framealpha=0.9)
-    ax.set_title(f"Domínio: {geo.describe()}")
-    fig.tight_layout()
-    f = out / f"{prefix}_domain.png"
-    fig.savefig(f, dpi=150)
-    files.append(f)
-
-    # 2) malha ---------------------------------------------------------------
+    # 1) malha ---------------------------------------------------------------
     fig2, axes = plt.subplots(1, 2, figsize=geo.grid_figsize)
     xs = g.x0 + np.arange(g.nx + 1) * g.dx
     ys = g.y0 + np.arange(g.ny + 1) * g.dy
@@ -325,7 +311,7 @@ def plot_mesh_report(rep: MeshReport, out_dir, prefix: str = "mesh", show: bool 
     cut = np.array([rep.kind[k] == 2 for k in keys])
     zoom = geo.zoom_box
     boundary = _shape_boundaries(geo.fluid_shape())
-    for ax, lw, title in ((axes[0], 0.15, "malha completa"), (axes[1], 0.6, "detalhe: parede e canais")):
+    for ax, lw, title in ((axes[0], 0.15, "(a) malha completa"), (axes[1], 0.6, "(b) detalhe junto às paredes")):
         segs = [[(x, ys[0]), (x, ys[-1])] for x in xs] + [[(xs[0], y), (xs[-1], y)] for y in ys]
         ax.add_collection(LineCollection(segs, colors="0.8", lw=lw * 0.6))
         pc = PolyCollection([p for p, c in zip(polys, cut) if c], array=oq[cut] if cut.any() else None,
@@ -350,12 +336,12 @@ def plot_mesh_report(rep: MeshReport, out_dir, prefix: str = "mesh", show: bool 
     axes[1].plot([], [], "r-", label="parede em escada (usada pelo solver)")
     axes[1].plot([], [], "b-", label="geometria exata")
     axes[1].legend(loc="lower left", fontsize=8)
-    fig2.suptitle(f"Malha cartesiana {g.nx}x{g.ny} com cut-cells ({rep.stats['cut-cells']} células cortadas)")
-    f = out / f"{prefix}_grid.png"
-    fig2.savefig(f, dpi=150)
-    files.append(f)
+    fig2.suptitle(f"Malha cartesiana {g.nx}x{g.ny} (mesh2d.structured_rect) com cut-cells "
+                  f"({rep.stats['cut-cells']} células cortadas)")
+    fig2.savefig(grid_file, dpi=150)
+    files.append(grid_file)
 
-    # 3) histogramas das métricas -------------------------------------------
+    # 2) histogramas das métricas -------------------------------------------
     fig3, axs = plt.subplots(2, 2, figsize=(11, 7.5))
     specs = [
         ("orthogonal_quality", "qualidade ortogonal (1 = ótimo)", (0, 1)),
@@ -375,20 +361,96 @@ def plot_mesh_report(rep: MeshReport, out_dir, prefix: str = "mesh", show: bool 
     ax.axis("off")
     txt = format_statistics(rep).replace("Estatísticas da malha\n", "")
     ax.text(0, 1, txt, family="monospace", fontsize=6.6, va="top")
-    fig3.suptitle("Métricas de qualidade (todas as células de fluido da representação cut-cell)")
+    fig3.suptitle("Representação da geometria: métricas das cut-cells (todas as células com fluido)")
     fig3.tight_layout()
-    f = out / f"{prefix}_quality.png"
-    fig3.savefig(f, dpi=150)
-    files.append(f)
+    fig3.savefig(quality_file, dpi=150)
+    files.append(quality_file)
 
     if show:
         plt.show(block=False)
         plt.pause(0.5)
     else:
-        for fg in (fig, fig2, fig3):
+        for fg in (fig2, fig3):
             plt.close(fg)
     rep.figures = files
     return files
+
+
+def plot_cartesian_mesh(grid: Grid, fname, title: str, corner: str = "superior esquerdo", k: int = 4) -> None:
+    """Malha do gerador (completa) e detalhe de um canto com o arranjo desencontrado
+    (mesma figura de fvm-cfd/python/cavidade.py: plot_malha)."""
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+
+    g = grid
+    fig, axs = plt.subplots(1, 2, figsize=(13, 6.3))
+    every = max(1, max(g.nx, g.ny) // 64)
+    xf, yf = g.xf, g.yf
+    segs = ([[(x, yf[0]), (x, yf[-1])] for x in xf[::every]] + [[(xf[0], y), (xf[-1], y)] for y in yf[::every]])
+    axs[0].add_collection(LineCollection(segs, colors="#2b5d8a", linewidths=0.35))
+    axs[0].set_title(f"(a) malha uniforme {g.nx} × {g.ny} = {g.nx * g.ny} volumes"
+                     + (f"\n(1 de cada {every} linhas)" if every > 1 else ""), fontsize=10)
+    pad = 0.02 * max(g.lx, g.ly)
+    axs[0].set_xlim(xf[0] - pad, xf[-1] + pad)
+    axs[0].set_ylim(yf[0] - pad, yf[-1] + pad)
+    a, hx, hy = axs[1], g.dx, g.dy
+    x0, ytop = xf[0], yf[-1]
+    for i in range(k + 1):
+        a.plot([x0 + i * hx] * 2, [ytop - k * hy, ytop], color="#2b5d8a", lw=1)
+        a.plot([x0, x0 + k * hx], [ytop - i * hy] * 2, color="#2b5d8a", lw=1)
+    a.plot([x0, x0 + k * hx], [ytop, ytop], color="#c0392b", lw=4, label="parede superior")
+    a.plot([x0, x0], [ytop - k * hy, ytop], color="0.2", lw=4, label="parede esquerda")
+    cx = x0 + (np.arange(k) + 0.5) * hx
+    cy = ytop - (np.arange(k) + 0.5) * hy
+    X, Y = np.meshgrid(cx, cy)
+    a.plot(X, Y, "o", color="k", ms=5, label="p, T (centro do volume)")
+    Xu, Yu = np.meshgrid(x0 + np.arange(k + 1) * hx, cy)
+    a.plot(Xu, Yu, ">", color="#c0392b", ms=6, label="u (faces verticais)")
+    Xv, Yv = np.meshgrid(cx, ytop - np.arange(k + 1) * hy)
+    a.plot(Xv, Yv, "^", color="#2e8a4e", ms=6, label="v (faces horizontais)")
+    a.add_patch(plt.Rectangle((x0 + hx, ytop - 2 * hy), hx, hy, fill=False, ec="k", lw=2, ls="--"))
+    a.text(x0 + 1.5 * hx, ytop - 2.15 * hy, "VC de p, T", ha="center", va="top", fontsize=7)
+    a.add_patch(plt.Rectangle((x0 + 2.5 * hx, ytop - 4 * hy), hx, hy, fill=False, ec="#c0392b", lw=1.5, ls=":"))
+    a.text(x0 + 3 * hx, ytop - 4.05 * hy, "VC de u", ha="center", va="top", fontsize=7, color="#c0392b")
+    hs, ls = a.get_legend_handles_labels()
+    keep = [ls.index(lb) for lb in dict.fromkeys(ls)]
+    a.legend([hs[i] for i in keep], [ls[i] for i in keep], loc="upper left", bbox_to_anchor=(1.02, 1), fontsize=8)
+    a.set_title(f"(b) canto {corner}: arranjo desencontrado, dx = {g.dx:.4g}, dy = {g.dy:.4g}", fontsize=10)
+    for ax in axs:
+        ax.set_aspect("equal")
+        ax.set_xlabel("x")
+        ax.set_ylabel("y")
+    fig.suptitle(title, fontsize=12)
+    fig.tight_layout()
+    fig.savefig(fname, dpi=130, bbox_inches="tight")
+    plt.close(fig)
+
+
+def mesh2d_report(grid: Grid, case, active=None, active_label: str = "células de fluido (solver)") -> dict:
+    """Estatísticas e métricas da malha do gerador mesh2d (como report_to_case do fvm-cfd):
+    imprime nós, elementos, faces, qualidade ortogonal e dissimetria, grava malha.json e
+    02b_qualidade_malha.png na pasta do caso."""
+    import json
+
+    from .mesh2d import format_report, plot_quality, quality_report
+
+    mesh = grid.ensure_mesh()
+    rep, q = quality_report(mesh)
+    print(format_report(rep))
+    rep["volumes_de_controle"] = {"nx": grid.nx, "ny": grid.ny, "dx": grid.dx, "dy": grid.dy,
+                                  "incognitas_u": (grid.nx - 1) * grid.ny,
+                                  "incognitas_v": grid.nx * (grid.ny - 1),
+                                  "incognitas_p_T": grid.nx * grid.ny}
+    print(f"  volumes de controle: {grid.nx} x {grid.ny};  dx = {grid.dx:.5g}, dy = {grid.dy:.5g}")
+    print(f"  incógnitas: u {(grid.nx - 1) * grid.ny}, v {grid.nx * (grid.ny - 1)}, p e T {grid.nx * grid.ny} cada")
+    if active is not None:
+        n = int(np.asarray(active).sum())
+        rep["elementos_ativos"] = {"descricao": active_label, "elementos": n}
+        print(f"  {active_label}: {n} de {grid.nx * grid.ny}")
+    case.malha_json.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+    plot_quality(mesh, rep, q, case.qualidade)
+    print(f"  figuras: {case.qualidade}")
+    return rep
 
 
 # --------------------------------------------------------------------- aprovação

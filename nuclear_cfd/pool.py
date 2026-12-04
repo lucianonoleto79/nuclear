@@ -28,7 +28,13 @@ Usamos:
   t* à potência nominal.
 
 O núcleo é um meio poroso com arrasto de Darcy  -(nu/K) u, isto é,
-D* = (1/Re) / Da, com Da = K / W^2 (número de Darcy).
+D* = (1/Re) / Da, com Da = K / W^2 (número de Darcy), implícito no aP do SIMPLEC.
+
+Circuito de resfriamento: vazão Q = P/(loop_dt) (o fluido aquece loop_dt no
+circuito à potência nominal). A tomada é um sumidouro de massa e o retorno uma
+fonte de massa com quantidade de movimento horizontal u_in = Q / h_retorno.
+Com o padrão loop_dt = 4 o jato de retorno tem u_in = 2,5 (com loop_dt = 1 seria
+10, o que obrigaria a passos de tempo 4 vezes menores).
 """
 from __future__ import annotations
 
@@ -38,7 +44,7 @@ import numpy as np
 
 from .geometry import PoolGeometry
 from .grid import Grid
-from .solver import BoxBC, Solver
+from .solver import SimplecSolver, Simetria
 
 SCENARIOS = ("operacao", "desligamento", "perda_resfriamento")
 
@@ -64,17 +70,20 @@ class PoolConfig:
     pr: float = 6.0
     darcy: float = 1e-3  # Da = K / W^2 do núcleo
     scenario: str = "perda_resfriamento"
-    loop_dt: float = 1.0  # aquecimento adimensional no circuito à potência nominal
+    loop_dt: float = 4.0  # aquecimento adimensional no circuito à potência nominal (Q = 1/loop_dt)
     t0_s: float = 10.0  # tempo físico desde o desligamento no início (s)
     t_ref_s: float = 30.0  # segundos físicos por unidade de t* (ver physical_scales)
     t_op_s: float = 1.0e7  # tempo de operação antes do desligamento (s)
-    cfl: float = 0.4
+    cfl: float = 2.0  # Courant do passo implícito
+    dt_max: float = 0.5
+    n_outer: int = 20
+    tol_outer: float = 1e-4
     geometry: PoolGeometry = field(default_factory=PoolGeometry)
 
 
 @dataclass
 class PoolCase:
-    solver: Solver
+    solver: SimplecSolver
     cfg: PoolConfig
     core: np.ndarray
     suction: np.ndarray
@@ -95,10 +104,12 @@ def build_pool(cfg: PoolConfig | None = None) -> PoolCase:
         raise ValueError(f"cenário inválido: {cfg.scenario}; use {SCENARIOS}")
     geo = cfg.geometry
     ny = int(round(cfg.nx * geo.height / geo.width))
-    g = Grid(cfg.nx, ny, geo.width, geo.height)
+    g = Grid.generate(cfg.nx, ny, geo.width, geo.height, name=f"piscina_{cfg.nx}x{ny}")
     nu = 1.0 / cfg.re
     alpha = 1.0 / (cfg.re * cfg.pr)
-    s = Solver(g, nu=nu, alpha=alpha, buoyancy=1.0, bc=BoxBC(free_slip_top=True), cfl=cfg.cfl)
+    s = SimplecSolver(g, nu=nu, alpha=alpha, buoyancy=1.0, contornos={"superior": Simetria()},
+                      cfl=cfg.cfl, dt=cfg.dt_max, n_outer=cfg.n_outer, tol_outer=cfg.tol_outer,
+                      energy=True)
     x, y = g.xc, g.yc
     A = g.cell_area
 
@@ -124,14 +135,11 @@ def build_pool(cfg: PoolConfig | None = None) -> PoolCase:
         s.s[inl] = Q / (inl.sum() * A)
         s.s[suc] = -Q / (suc.sum() * A)
         s.T_in = 0.0
-        # jato de retorno: velocidade = Q / altura do bocal, na direção dada
+        # jato de retorno: fonte de massa com quantidade de movimento,
+        # velocidade = Q / altura do bocal, na direção dada
         h_in = geo.inlet.y1 - geo.inlet.y0
         ux, uy = (Q / h_in) * np.asarray(geo.inlet_direction)
-        mu = (inl[:-1, :] | inl[1:, :]).astype(float)
-        mv = (inl[:, :-1] | inl[:, 1:]).astype(float)
-        s.chi_u_extra, s.chi_v_extra = mu, mv
-        s.u_target = np.where(mu > 0, ux, 0.0)
-        s.v_target = np.where(mv > 0, uy, 0.0)
+        s.u_in[inl], s.v_in[inl] = ux, uy
         case.suction, case.inlet = suc, inl
 
     s.finalize()
@@ -161,7 +169,7 @@ def physical_scales(width_m: float, power_per_depth_w_m: float, beta: float = 3.
 # ------------------------------------------------------------------ diagnósticos
 def pool_state(case: PoolCase) -> dict:
     s = case.solver
-    T = s.T[1:-1, 1:-1]
+    T = s.T
     ny = T.shape[1]
     k = max(1, ny // 10)
     top, bottom = T[:, -k:].mean(), T[:, :k].mean()
@@ -192,13 +200,14 @@ def energy_imbalance(case: PoolCase) -> float:
 
 def save_state(case: PoolCase, path) -> None:
     s = case.solver
-    np.savez_compressed(path, u=s.u, v=s.v, p=s.p, T=s.T, t=s.t, nx=case.cfg.nx)
+    np.savez_compressed(path, **s.get_state(), nx=case.cfg.nx)
 
 
 def load_state(case: PoolCase, path, reset_time: bool = True) -> None:
-    d = np.load(path)
+    d = dict(np.load(path))
     s = case.solver
     if d["T"].shape != s.T.shape:
         raise ValueError(f"estado {path} tem malha diferente ({d['T'].shape} != {s.T.shape})")
-    s.u[:], s.v[:], s.p[:], s.T[:] = d["u"], d["v"], d["p"], d["T"]
-    s.t = 0.0 if reset_time else float(d["t"])
+    s.set_state(d)
+    if reset_time:
+        s.t = 0.0

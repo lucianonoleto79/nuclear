@@ -27,8 +27,8 @@
 }
 
 \title{\textbf{nuclear\_cfd}\\[4pt]
-\large Tutorial de um código CFD 2D didático para termo-hidráulica nuclear:\\
-o tanque moderador de um PHWR}
+\large Tutorial de um código CFD 2D didático de volumes finitos (SIMPLEC)\\
+para termo-hidráulica nuclear: o tanque moderador de um PHWR}
 \author{Repositório \texttt{lucianonoleto79/nuclear}}
 \date{\today}
 
@@ -38,12 +38,18 @@ o tanque moderador de um PHWR}
 \begin{abstract}
 Este tutorial explica como instalar, verificar e usar o \texttt{nuclear\_cfd}, um
 código de dinâmica dos fluidos computacional (CFD) bidimensional escrito em Python
-(NumPy/SciPy). O caso principal é uma versão 2D, laminar e \emph{qualitativa} do
-tanque moderador de um reator de água pesada pressurizada (PHWR), inspirada nos
-estudos de Corzo, Ramajo e Nigro. O fluxo de trabalho tem três etapas:
-(i)~geração do domínio e da malha, com métricas de qualidade e aprovação pelo
-usuário; (ii)~simulação com log de resíduos e curva de convergência;
-(iii)~pós-processamento.
+(NumPy/SciPy). O solver é um método de \textbf{volumes finitos tradicional}, com
+a mesma formulação do projeto \texttt{fvm-cfd}: malha cartesiana desencontrada
+gerada pelo \texttt{mesh2d}, coeficientes $a_P$/$a_{nb}$ de Patankar, upwind com
+correção adiada, sub-relaxação e acoplamento pressão--velocidade SIMPLEC,
+acrescido da equação da energia, do empuxo de Boussinesq e das fontes de massa e
+calor dos problemas nucleares. O caso principal é uma versão 2D, laminar e
+\emph{qualitativa} do tanque moderador de um reator de água pesada pressurizada
+(PHWR), inspirada nos estudos de Corzo, Ramajo e Nigro; há também a piscina de um
+reator de pesquisa tipo TRIGA. Todo caso segue as mesmas etapas: (i)~domínio e
+condições de contorno; (ii)~malha, com estatísticas, métricas de qualidade e
+aprovação pelo usuário; (iii)~simulação com log e curva de convergência;
+(iv)~resultados.
 \end{abstract}
 
 \tableofcontents
@@ -92,14 +98,17 @@ python -m pytest -q tests           # deve terminar com "passed"
 \begin{table}[H]\centering\small
 \begin{tabular}{@{}ll@{}}\toprule
 Arquivo & Conteúdo \\ \midrule
-\texttt{nuclear\_cfd/grid.py}      & malha cartesiana uniforme deslocada (MAC) \\
-\texttt{nuclear\_cfd/poisson.py}   & equação de Poisson da pressão (LU esparsa) \\
-\texttt{nuclear\_cfd/solver.py}    & passo fracionado, energia, Boussinesq, Brinkman \\
-\texttt{nuclear\_cfd/geometry.py}  & geometria exata do tanque (círculos) \\
-\texttt{nuclear\_cfd/mesh.py}      & cut-cells, métricas, figuras, aprovação \\
+\texttt{nuclear\_cfd/mesh2d.py}    & gerador de malha e métricas (cópia do \texttt{fvm-cfd}) \\
+\texttt{nuclear\_cfd/grid.py}      & vista da malha do \texttt{mesh2d} usada pelo solver \\
+\texttt{nuclear\_cfd/solver.py}    & volumes finitos SIMPLEC: momento, $p'$, energia \\
+\texttt{nuclear\_cfd/geometry.py}  & geometria exata do tanque e da piscina \\
+\texttt{nuclear\_cfd/mesh.py}      & relatório da malha, cut-cells, figuras, aprovação \\
+\texttt{nuclear\_cfd/figures.py}   & figuras de domínio com condições de contorno \\
 \texttt{nuclear\_cfd/monitor.py}   & log de resíduos e curva de convergência \\
+\texttt{nuclear\_cfd/casefiles.py} & pasta padronizada de cada caso e \texttt{simulacao.log} \\
 \texttt{nuclear\_cfd/moderator.py} & montagem do caso do moderador \\
-\texttt{cases/*.py}                & scripts executáveis (verificação e moderador) \\
+\texttt{nuclear\_cfd/pool.py}      & montagem do caso da piscina tipo TRIGA \\
+\texttt{cases/*.py}                & scripts executáveis (verificação, moderador, piscina) \\
 \texttt{tests/}                    & testes automáticos (pytest) \\ \bottomrule
 \end{tabular}
 \end{table}
@@ -196,13 +205,13 @@ para avaliar a estabilidade local de camadas estratificadas.
 
 A forma genérica resolvida pelo solver é
 \[
-\frac{\partial\mathbf{u}}{\partial t}+(\mathbf{u}\cdot\nabla)\mathbf{u}
+\frac{\partial\mathbf{u}}{\partial t}+\mathbf{u}\cdot\nabla\mathbf{u}
  = -\nabla p + \nu^*\nabla^2\mathbf{u} + b^*\,T\,\hat{\mathbf{e}}_y,
 \qquad
 \frac{\partial T}{\partial t}+\nabla\cdot(\mathbf{u}T) = \alpha^*\nabla^2T + q^* .
 \]
 Cada caso escolhe as escalas e, com elas, os coeficientes $\nu^*$, $\alpha^*$ e
-$b^*$ passados ao \texttt{Solver}:
+$b^*$ passados ao \texttt{SimplecSolver}:
 
 \begin{table}[H]\centering\small
 \renewcommand{\arraystretch}{1.3}
@@ -211,6 +220,7 @@ Caso & Escalas ($L$, $U$, $\Delta T$) & $\nu^*$ & $\alpha^*$ & $b^*$ \\ \midrule
 Cavidade com tampa & $L$, $U_{\text{tampa}}$, --- & $1/\mathrm{Re}$ & --- & 0 \\
 Cavidade aquecida & $L$, $\alpha/L$, $T_h-T_c$ & $\mathrm{Pr}$ & 1 & $\mathrm{Ra}\,\mathrm{Pr}$ \\
 Tanque moderador & $R$, $U_j$, $\Delta T_{\text{ref}}$ & $1/\mathrm{Re}$ & $1/(\mathrm{Re\,Pr})$ & $\mathrm{Ri}$ \\
+Piscina TRIGA & $W$, $U_{\text{pluma}}$, $P'/(\rho c_p U W)$ & $1/\mathrm{Re}$ & $1/(\mathrm{Re\,Pr})$ & 1 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -254,122 +264,312 @@ código reproduz \emph{qualitativamente} a competição entre jatos e empuxo, ma
 os valores numéricos de uma usina.
 
 %======================================================================
-\section{Modelo matemático e numérico}
+\section{Modelo matemático}\label{sec:modelo}
 
-\subsection{Equações}
-Escoamento incompressível com a aproximação de Boussinesq, na forma adimensional
-genérica
+\subsection{Equações na forma diferencial}
+Escoamento incompressível de propriedades constantes com a aproximação de
+Boussinesq, na forma adimensional genérica (os coeficientes $\nu$, $\alpha$ e $b$
+vêm da adimensionalização de cada caso, Seção~\ref{sec:teoria}):
 \begin{align}
-\frac{\partial \mathbf{u}}{\partial t} + (\mathbf{u}\cdot\nabla)\mathbf{u}
+\frac{\partial \mathbf{u}}{\partial t} + \mathbf{u}\cdot\nabla\mathbf{u}
   &= -\nabla p + \nu\nabla^2\mathbf{u} + b\,T\,\hat{\mathbf{e}}_y
-     - \frac{\chi}{\eta}(\mathbf{u}-\mathbf{u}_{\text{alvo}}), \\
-\nabla\cdot\mathbf{u} &= s, \\
+     - D\,\mathbf{u} + s_{\text{in}}\,(\mathbf{u}_{\text{in}}-\mathbf{u}), \label{eq:mom}\\
+\nabla\cdot\mathbf{u} &= s, \label{eq:cont}\\
 \frac{\partial T}{\partial t} + \nabla\cdot(\mathbf{u}T)
-  &= \nabla\cdot(\alpha\nabla T) + q + s_{\text{in}}T_{\text{in}} - s_{\text{out}}T,
+  &= \nabla\cdot(\alpha\nabla T) + q + s_{\text{in}}T_{\text{in}} - s_{\text{out}}T
+     + H\,(T_{\text{ch}}-T). \label{eq:energia}
 \end{align}
-em que $s$ é a injeção ($s>0$) ou extração ($s<0$) de massa nos bocais, $q$ a
-fonte volumétrica de calor e o termo de Brinkman ($\chi=1$ em regiões
-penalizadas, $\eta\to0$) impõe a velocidade dos jatos.
+Os termos-fonte representam os componentes do reator sem resolver sua geometria
+interna:
+\begin{itemize}
+\item $s = s_{\text{in}} - s_{\text{out}}$: fonte ($s>0$) ou sumidouro ($s<0$) de
+      massa por unidade de volume. Os bocais de injeção do moderador e o retorno do
+      circuito da piscina são fontes; a saída do moderador e a tomada da piscina
+      são sumidouros. A soma das fontes em cada região de fluido é nula.
+\item $\mathbf{u}_{\text{in}}$: velocidade do fluido injetado. O termo
+      $s_{\text{in}}(\mathbf{u}_{\text{in}}-\mathbf{u})$ injeta a quantidade de
+      movimento do jato, $\rho Q U_j$, a mesma de um jato real de vazão $Q$ e
+      velocidade $U_j$.
+\item $D$: arrasto de Darcy de um meio poroso, $D=\nu/K$ (núcleo da piscina).
+\item $q$: fonte volumétrica de calor (termalização de nêutrons, calor de
+      decaimento); $T_{\text{in}}$: temperatura do fluido injetado; $H$: troca de
+      calor com canais a $T_{\text{ch}}$ (disponível no solver, não usado nos casos).
+\end{itemize}
+As regiões sólidas (exterior do tanque e canais de refrigerante) têm
+$\mathbf{u}=0$; nelas só há condução de calor.
 
-\subsection{Método numérico}
+\subsection{Forma integral (volume de controle)}
+O método de volumes finitos parte da forma integral das
+equações~\eqref{eq:mom}--\eqref{eq:energia} num volume de controle $V$ de
+superfície $S$ e normal externa $\mathbf{n}$. Como
+$\mathbf{u}\cdot\nabla\mathbf{u} = \nabla\cdot(\mathbf{u}\mathbf{u}) - s\,\mathbf{u}$,
+o termo advectivo vira um fluxo pela superfície, e os termos de fonte de massa se
+combinam em $s_{\text{in}}\mathbf{u}_{\text{in}} - s_{\text{out}}\mathbf{u}$:
+\begin{align}
+\frac{d}{dt}\int_V \mathbf{u}\,dV + \oint_S \mathbf{u}\,(\mathbf{u}\cdot\mathbf{n})\,dS
+ &= -\oint_S p\,\mathbf{n}\,dS + \oint_S \nu\,\nabla\mathbf{u}\cdot\mathbf{n}\,dS
+  + \int_V \left[b\,T\,\hat{\mathbf{e}}_y - D\mathbf{u}
+  + s_{\text{in}}\mathbf{u}_{\text{in}} - s_{\text{out}}\mathbf{u}\right] dV, \\
+\oint_S \mathbf{u}\cdot\mathbf{n}\,dS &= \int_V s\,dV, \\
+\frac{d}{dt}\int_V T\,dV + \oint_S T\,(\mathbf{u}\cdot\mathbf{n})\,dS
+ &= \oint_S \alpha\,\nabla T\cdot\mathbf{n}\,dS
+  + \int_V \left[q + s_{\text{in}}T_{\text{in}} - s_{\text{out}}T + H(T_{\text{ch}}-T)\right] dV .
+\end{align}
+Cada volume de controle troca massa, quantidade de movimento e energia com os
+vizinhos apenas por fluxos de face. O fluxo que sai de um volume entra no vizinho,
+e por isso as grandezas são conservadas exatamente no domínio discreto.
 
-\paragraph{É volumes finitos?} Em boa parte, sim. O código usa a discretização
-conservativa na \textbf{malha deslocada MAC} (\emph{Marker-and-Cell}) de Harlow e
-Welch~\cite{harlow1965}. Em malha cartesiana uniforme ela equivale a um método de
-\textbf{volumes finitos}~\cite{patankar1980,ferziger2002}: continuidade, Poisson e
-energia são balanços de fluxo nas faces de cada célula, e o momento é escrito em
-forma conservativa nos volumes de controle deslocados. Não é, porém, um código de
-volumes finitos geral (não estruturado, com todas as variáveis no centro e
-algoritmos SIMPLE/PISO implícitos), como o OpenFOAM ou o Fluent.
+%======================================================================
+\section{Método numérico: volumes finitos SIMPLEC}\label{sec:metodo}
 
-\paragraph{Malha e variáveis.} A malha é cartesiana uniforme, com uma camada de
-células fantasmas para as condições de contorno. Pressão $p$ e temperatura $T$
-ficam nos centros das células; $u$, nas faces verticais; $v$, nas horizontais.
-Massa, pressão e energia usam a própria célula como volume de controle; $u$ e $v$
-usam volumes deslocados meia célula, centrados nas faces. O arranjo deslocado
-acopla naturalmente pressão e velocidade e dispensa a interpolação de Rhie--Chow
-dos arranjos colocalizados~\cite{ferziger2002}.
+O solver (\texttt{nuclear\_cfd/solver.py}, classe \texttt{SimplecSolver}) segue a
+formulação de volumes finitos do projeto \texttt{fvm-cfd}
+(\texttt{fvm-cfd/python/cavity.py}): o mesmo arranjo de variáveis, os mesmos
+coeficientes, a mesma correção adiada, a mesma sub-relaxação e a mesma correção de
+pressão SIMPLEC~\cite{patankar1980,versteeg2007,vandoormaal1984}. Na cavidade com
+tampa, os dois códigos dão o mesmo campo de velocidade (diferença de
+$2\times10^{-5}$, só pelo critério de parada). O que foi acrescentado para os
+problemas nucleares: equação da energia, empuxo, fontes de massa e de quantidade
+de movimento, arrasto de Darcy, regiões sólidas, contornos de simetria, regime
+transiente e solvers lineares iterativos.
 
-\paragraph{Continuidade e Poisson (volumes finitos).} A divergência numa célula é a
-soma dos fluxos pelas quatro faces,
+\subsection{Malha e arranjo desencontrado}
+A malha é gerada por \texttt{mesh2d.structured\_rect} (cópia do gerador do
+\texttt{fvm-cfd}): retângulo com $n_x\times n_y$ quadriláteros, espaçamentos
+constantes $\Delta x$ e $\Delta y$. A classe \texttt{Grid} lê dela as faces e os
+centros. O arranjo é \textbf{desencontrado} (Harlow e Welch~\cite{harlow1965}):
+\begin{itemize}
+\item $p$ e $T$ nos centros dos volumes, arrays $(n_x, n_y)$;
+\item $u$ nas faces verticais, $(n_x+1, n_y)$; $u_{0}$ e $u_{n_x}$ ficam nas paredes;
+\item $v$ nas faces horizontais, $(n_x, n_y+1)$.
+\end{itemize}
+A massa, a pressão e a energia usam o volume da própria célula. As componentes $u$ e
+$v$ usam volumes deslocados meia célula, centrados nas faces
+(Figura~\ref{fig:malha-lid}b). O arranjo desencontrado acopla pressão e velocidade
+sem a interpolação de Rhie--Chow dos arranjos colocalizados~\cite{ferziger2002}.
+
+\subsection{Equação discreta genérica}
+Integrando as equações num volume e aproximando cada fluxo de face, chega-se para
+cada variável $\phi\in\{u,v,T\}$ e cada volume $P$, com vizinhos $E,W,N,S$, a
+\begin{equation}
+a_P\,\phi_P = a_E\,\phi_E + a_W\,\phi_W + a_N\,\phi_N + a_S\,\phi_S + b
+            = \sum_{nb} a_{nb}\,\phi_{nb} + b . \label{eq:discreta}
+\end{equation}
+Os coeficientes vêm de duas grandezas por face: o fluxo de massa $F$ e a
+condutância difusiva $D$. Na face leste do volume de $u$, por exemplo,
 \[
-(\nabla\cdot\mathbf{u})_{i,j} = \frac{u_{i}-u_{i-1}}{\Delta x} + \frac{v_{j}-v_{j-1}}{\Delta y},
+F_e = \tfrac12\,(u_P + u_E)\,\Delta y,\qquad
+F_n = \tfrac12\,(v_{i-1,j+1} + v_{i,j+1})\,\Delta x,\qquad
+D_e = \frac{\nu\,\Delta y}{\Delta x},\qquad D_n = \frac{\nu\,\Delta x}{\Delta y}.
 \]
-e o laplaciano de 5 pontos é a soma dos fluxos de gradiente pelas faces. Nas
-paredes em escada a face é \emph{fechada}: seu coeficiente é zero e a velocidade
-nela é imposta exatamente nula, ou seja, fluxo nulo naquela face do volume de
-controle.
 
-\paragraph{Energia (volumes finitos).} Para cada célula de volume $V$,
+\paragraph{Convecção: upwind implícito.} O valor de face é o do volume a montante.
+Isso gera coeficientes sempre positivos (matriz-M, diagonal dominante):
 \[
-T_i^{n+1} = T_i^{n} + \Delta t\left[-\frac{1}{V}\sum_{f} F_f + q_i + \text{fontes}\right],
-\qquad
-F_f = \left[u_f T_f - \alpha\,(\nabla T)_f\cdot\mathbf{n}_f\right] A_f .
+a_E = D_e + \max(-F_e,0),\quad a_W = D_w + \max(F_w,0),\quad
+a_N = D_n + \max(-F_n,0),\quad a_S = D_s + \max(F_s,0).
 \]
-O valor de face mistura diferença central (2ª ordem) e \emph{upwind} (1ª ordem):
-\[
-T_f = \tfrac12\,(T_L+T_R) + \gamma\,\operatorname{sinal}(u_f)\,\tfrac12\,(T_L-T_R).
-\]
-O fluxo que sai de uma célula entra na vizinha, e por isso a energia é conservada
-exatamente: o balanço global fecha em cerca de $10^{-12}$ da potência.
 
-\paragraph{Momento (forma conservativa).} Segue o esquema de Griebel, Dornseifer e
-Neunhoeffer~\cite{griebel1998}. A convecção é escrita como diferença de fluxos,
-com o termo híbrido \emph{donor-cell}:
+\paragraph{Correção adiada para diferenças centrais.} Upwind puro é de 1ª ordem e
+difusivo. Como no \texttt{fvm-cfd}, usa-se a correção adiada de Khosla e
+Rubin~\cite{khosla1974}: a parte implícita continua upwind, mas o termo-fonte
+recebe a diferença entre o fluxo de alta ordem e o upwind, calculada com o campo
+da iteração anterior,
 \[
-\left[\frac{\partial (u^2)}{\partial x}\right]_{i}
- \approx \frac{\bar u_{E}^2-\bar u_{W}^2}{\Delta x}
- + \frac{\gamma}{\Delta x}\left(|\bar u_E|\,\frac{u_i-u_{i+1}}{2}
- - |\bar u_W|\,\frac{u_{i-1}-u_i}{2}\right),
+b \;\leftarrow\; b - \gamma\sum_f F_f\left(\phi_f^{\text{CDS}} - \phi_f^{\text{UDS}}\right),
+\qquad \phi_f^{\text{CDS}} = \tfrac12(\phi_P+\phi_{nb}) .
 \]
-com $\bar u_E=(u_i+u_{i+1})/2$ e $\bar u_W=(u_{i-1}+u_i)/2$; o termo cruzado
-$\partial(uv)/\partial y$ é análogo. Nos volumes de controle deslocados, isso é um
-balanço de fluxos. A difusão usa o laplaciano de 5 pontos. O empuxo
-de Boussinesq ($b\,T$ interpolado na face de $v$) e a penalização de Brinkman nos
-bocais~\cite{angot1999} entram como termos volumétricos.
+Com $\gamma=1$ a solução convergida é a de diferenças centrais (2ª ordem), e a
+matriz continua tendo a estabilidade do upwind.
 
-\paragraph{Acoplamento pressão--velocidade: projeção de Chorin.} O método de passo
-fracionado não incremental~\cite{chorin1968} tem quatro etapas por passo:
+\paragraph{Coeficiente central.} Para o momento,
+\[
+a_P = \sum_{nb} a_{nb} + \max\!\left(\Delta F + s_{\text{out}}V,\,0\right)
+      + D\,V + \frac{V}{\Delta t},
+\qquad \Delta F = F_e - F_w + F_n - F_s ,
+\]
+em que $\Delta F$ é o fluxo líquido de massa que sai do volume. Com a continuidade
+satisfeita, $\Delta F = (s_{\text{in}}-s_{\text{out}})V$, o que reproduz a forma
+conservativa (o fluido que sai pelo sumidouro leva a quantidade de movimento
+local). O termo de Darcy entra implícito no $a_P$.
+
+\paragraph{Termo-fonte.} Para $u$,
+\[
+b = (p_P - p_E)\,\Delta y + s_{\text{in}}\,u_{\text{in}}\,V + \frac{V}{\Delta t}\,u_P^{n}
+    - \gamma\,(\text{correção adiada}),
+\]
+e para $v$ acrescenta-se o empuxo, com $T$ interpolada na face,
+$b \mathrel{+}= b_{\text{empuxo}}\,\tfrac12(T_P+T_N)\,V$.
+
+\paragraph{Contornos.}
+\begin{itemize}
+\item \texttt{Parede(ut)}: a componente normal à parede é nula (valor conhecido,
+      $d=0$, sem fluxo de massa). Para a tangencial, o nó de $u$ fica a
+      $\Delta y/2$ da parede: a condutância dobra ($2D_n$), não há fluxo convectivo
+      e o valor da parede $u_t$ vai para $b$ ($b \mathrel{+}= 2D_n u_t$). É o
+      tratamento do \texttt{cavity.py}.
+\item \texttt{Simetria()} (superfície livre): normal nula e tensão tangencial
+      nula, isto é, $a_N=0$ no contorno.
+\item Regiões sólidas internas (parede em escada): toda face de velocidade
+      vizinha de uma célula sólida vira uma linha identidade, $a_P=1$, $b=0$,
+      $d=0$. Uma face tangencial vizinha de uma face sólida também recebe $2D$
+      (parede a meia célula).
+\item \texttt{Temperatura(T)} e \texttt{Adiabatica()}: Dirichlet com nó de
+      parede a meia célula (condutância $2\alpha\Delta y/\Delta x$ e $T$ da parede
+      em $b$) ou condutância nula. Faces vizinhas de células fora do domínio
+      térmico (exterior do tanque) são fechadas.
+\end{itemize}
+
+\subsection{Energia}
+A energia usa os fluxos de massa nas próprias faces da célula,
+$F_x = u\,\Delta y$ e $F_y = v\,\Delta x$, e é montada na forma conservativa:
+\[
+a_P = \sum_{f}\max(F_f^{\text{sai}},0) + \sum_f D_f + \frac{V}{\Delta t}
+      + (s_{\text{out}} + H)\,V,\qquad
+b = \left(q + s_{\text{in}}T_{\text{in}} + H\,T_{\text{ch}}\right)V + \frac{V}{\Delta t}T_P^n
+    - \sum_f C_f ,
+\]
+em que $F_f^{\text{sai}}$ é o fluxo que sai pela face $f$. O termo $C_f$ é a
+correção adiada calculada \emph{como fluxo de face}. Por padrão ela usa o esquema
+TVD de van~Leer~\cite{vanleer1974}, que é de 2ª ordem e não gera oscilações:
+\[
+T_f = T_U + \tfrac12\,\psi(r)\,(T_D - T_U),\quad
+r = \frac{T_U - T_{UU}}{T_D - T_U},\quad
+\psi(r) = \frac{r+|r|}{1+|r|},\quad
+C_f = F_f\,(T_f - T_U),
+\]
+com $U$, $D$ e $UU$ os volumes a montante, a jusante e dois a montante. Como todos
+os termos de transporte (upwind, correção adiada e difusão) são fluxos de face, a
+soma das equações de todos os volumes telescopa. O balanço global
+\[
+\frac{E^{n+1}-E^n}{\Delta t} = Q_{\text{vol}} + Q_{\text{entrada}} + Q_{\text{saída}}
+ + Q_{\text{paredes}} + Q_{\text{canais}},\qquad E = \sum_P T_P V,
+\]
+fecha então no arredondamento a cada passo ($\sim10^{-12}$ da potência), qualquer
+que seja o estado de convergência da continuidade.
+
+\subsection{Sub-relaxação}
+A sub-relaxação implícita de Patankar~\cite{patankar1980} é aplicada ao momento
+(fator $\alpha_u$) e, opcionalmente, à energia ($\alpha_T$):
+\[
+\frac{a_P}{\alpha_u}\,\phi_P = \sum_{nb} a_{nb}\phi_{nb} + b
+ + \frac{1-\alpha_u}{\alpha_u}\,a_P\,\phi_P^{*},
+\]
+com $\phi_P^*$ o valor da iteração anterior. Na convergência os termos extras se
+cancelam e a solução não depende de $\alpha_u$. Padrões: $\alpha_u = 0{,}8$ (0,7
+ou 0,5 na cavidade aquecida com Ra alto), $\alpha_p = 1$ e $\alpha_T = 1$.
+
+\subsection{Acoplamento pressão--velocidade: SIMPLEC}
+O momento resolvido com a pressão $p^*$ da iteração anterior dá velocidades $u^*$
+que não satisfazem a continuidade. Procura-se uma correção $p = p^* + p'$,
+$u = u^* + u'$. Subtraindo as equações discretas de $u$ e $u^*$,
+\[
+a_e\,u'_e = \sum_{nb} a_{nb}\,u'_{nb} + \Delta y\,(p'_P - p'_E),
+\qquad a_e = a_P/\alpha_u .
+\]
+\begin{itemize}
+\item O \textbf{SIMPLE} despreza $\sum a_{nb}u'_{nb}$ e obtém
+      $u'_e = d_e (p'_P-p'_E)$ com $d_e = \Delta y/a_e$. Isso superestima a
+      correção e exige sub-relaxar a pressão ($\alpha_p\approx0{,}3$).
+\item O \textbf{SIMPLEC} (Van Doormaal e Raithby~\cite{vandoormaal1984}) subtrai
+      $\sum a_{nb}u'_e$ dos dois lados e despreza
+      $\sum a_{nb}(u'_{nb}-u'_e)$, uma aproximação muito menor:
+      \[
+      u'_e = d_e\,(p'_P - p'_E),\qquad
+      d_e = \frac{\Delta y}{a_e - \sum_{nb} a_{nb}} .
+      \]
+      Assim dispensa-se a sub-relaxação da pressão ($\alpha_p=1$).
+\end{itemize}
+Substituindo $u = u^* + d\,(p'_P-p'_E)$ na continuidade discreta de cada célula
+(incluindo a fonte de massa) obtém-se a \textbf{equação de correção de pressão}
+\[
+a_P\,p'_P = a_E\,p'_E + a_W\,p'_W + a_N\,p'_N + a_S\,p'_S + b',\qquad
+a_E = d_e\,\Delta y,\ \ a_N = d_n\,\Delta x,\ \ a_P = \sum a_{nb},
+\]
+\[
+b' = (u^*_w - u^*_e)\,\Delta y + (v^*_s - v^*_n)\,\Delta x + s\,V ,
+\]
+em que $b'$ é o desbalanço de massa da célula. Nas paredes e nas faces sólidas
+$d=0$: $\partial p'/\partial n = 0$ e o fluxo de massa permanece nulo. O problema é
+de Neumann puro, então em cada região de fluido conexa uma célula de referência
+recebe $p'=0$, e depois retira-se a média de $p$. Com $p'$ calculam-se as
+correções $u = u^* + d_e(p'_P-p'_E)$, $v = v^* + d_n(p'_P-p'_N)$ e
+$p = p^* + \alpha_p p'$. Após a correção, a continuidade discreta é satisfeita
+exatamente em toda iteração.
+
+\subsection{Algoritmo}
 \begin{enumerate}
-\item preditor explícito, sem gradiente de pressão:
-      $\mathbf{u}^* = \mathbf{u}^n + \Delta t\,[-(\mathbf{u}\cdot\nabla)\mathbf{u}
-      + \nu\nabla^2\mathbf{u} + b\,T\,\hat{\mathbf{e}}_y]^n$;
-\item penalização de Brinkman implícita nos bocais:
-      $\mathbf{u}^* \leftarrow (\mathbf{u}^* + k\chi\,\mathbf{u}_{\text{alvo}})/(1+k\chi)$,
-      com $k=\Delta t/\eta$;
-\item Poisson: $\nabla^2\phi = (\nabla\cdot\mathbf{u}^* - s)/\Delta t$. A matriz
-      esparsa é fatorada uma única vez (LU, \texttt{scipy.sparse.linalg.splu}) e
-      cada passo só faz substituição direta e retroativa. Em cada região de fluido
-      conexa, fixa-se $\phi$ numa célula e retira-se a média do lado direito
-      (problema de Neumann puro);
-\item correção: $\mathbf{u}^{n+1} = \mathbf{u}^* - \Delta t\,\nabla\phi$, o que
-      resulta em $\nabla\cdot\mathbf{u}^{n+1} = s$ até o arredondamento.
+\item Gerar a malha (\texttt{mesh2d}), montar o caso (sólidos, fontes, contornos)
+      e partir do repouso.
+\item Para cada passo de tempo $n\to n+1$ (no regime permanente há um único
+      ``passo'' sem o termo $V/\Delta t$), repetir as \textbf{iterações externas}:
+  \begin{enumerate}
+  \item montar e resolver o momento em $x$ e em $y$ (com $p^*$, $T^*$, correção
+        adiada e sub-relaxação), guardando $d_e$ e $d_n$;
+  \item montar e resolver a equação de $p'$; corrigir $u$, $v$ e $p$;
+  \item montar e resolver a energia com os fluxos de massa corrigidos;
+  \item calcular os resíduos; parar quando todos forem menores que a tolerância
+        ($10^{-4}$ por passo no transiente, $10^{-6}$ no permanente) ou ao
+        atingir o número máximo de iterações por passo.
+  \end{enumerate}
+\item Avançar $t$, gravar diagnósticos (balanço de energia, divergência) e
+      escolher o próximo $\Delta t = \mathrm{CFL}\,h/|\mathbf{u}|_{\max}$, limitado
+      por $\Delta t_{\max}$.
 \end{enumerate}
 
-\paragraph{Tempo, estabilidade e precisão.}
+\subsection{Tempo}
+O termo transiente é Euler implícito (1ª ordem):
+$\int_V \partial\phi/\partial t\,dV \approx V(\phi^{n+1}-\phi^n)/\Delta t$, que entra
+como $V/\Delta t$ em $a_P$ e $V\phi^n/\Delta t$ em $b$. Por ser implícito, não há
+limite de estabilidade de CFL nem de difusão. $\Delta t$ é escolhido pela
+precisão (CFL = 2 nos casos nucleares). O regime permanente das cavidades é obtido
+diretamente, sem marcha no tempo.
+
+\subsection{Resíduos e critério de convergência}
+Os resíduos seguem a normalização do \texttt{fvm-cfd} e são avaliados no início
+de cada iteração, antes de resolver o sistema:
+\[
+R_u = \frac{\sum_P\left|a_P u_P - \sum a_{nb}u_{nb} - b\right|}{U_{\text{ref}}\sum_P |a_P|},\qquad
+R_m = \frac{\sum_P |b'_P|}{U_{\text{ref}}\,L_{\text{ref}}},\qquad
+R_T = \frac{\sum_P\left|a_P T_P - \sum a_{nb}T_{nb} - b\right|}{\Delta T_{\text{ref}}\sum_P |a_P|}.
+\]
+$R_m$ é a massa que a correção ainda precisa acertar, normalizada pela vazão de
+referência $U_{\text{ref}}L_{\text{ref}}$. Na cavidade com tampa
+($U=L=1$) os resíduos coincidem com os do \texttt{cavity.py}.
+
+\subsection{Sistemas lineares}
+São resolvidos quatro sistemas pentadiagonais por iteração (incógnitas ordenadas
+$k = i\,n_y + j$, função \texttt{five\_point\_matrix} do \texttt{fvm-cfd}):
 \begin{itemize}
-\item \textbf{Tempo:} Euler explícito, de 1ª ordem. A projeção não incremental
-      acrescenta um erro de separação de 1ª ordem em $\Delta t$.
-\item \textbf{$\Delta t$:} o menor entre o limite de CFL (0,4--0,5) e o limite da
-      difusão explícita,
-      \[\Delta t \le \frac{0{,}4}{\max(\nu,\alpha)\,(\Delta x^{-2}+\Delta y^{-2})}.\]
-      O parâmetro híbrido é o menor valor estável~\cite{griebel1998}:
-      \[\gamma = \min\!\left(1,\;1{,}2\max\!\left(\frac{|u|\Delta t}{\Delta x},\frac{|v|\Delta t}{\Delta y}\right)\right).\]
-\item \textbf{Espaço:} entre 1ª e 2ª ordem, por causa da difusão numérica do termo
-      \emph{donor-cell}. Na cavidade com tampa a Re = 400, o erro cai de 0,038
-      ($96^2$) para 0,028 ($128^2$).
-\item \textbf{Paredes curvas:} em escada (células cujo centro está no fluido), o
-      que é de 1ª ordem na posição da parede. As cut-cells do gerador de malha
-      servem só para avaliar a geometria; o solver não as usa.
+\item \texttt{linear="direto"}: SuperLU (\texttt{scipy.sparse.linalg.spsolve})
+      em todos, como no \texttt{cavity.py};
+\item \texttt{linear="iterativo"} (padrão): momento e energia por BiCGSTAB com
+      pré-condicionador de Jacobi (as matrizes são de diagonal dominante). $p'$ é
+      resolvido por gradiente conjugado pré-condicionado pela fatoração LU de uma
+      matriz $p'$ recente, refeita a cada passo de tempo. A matriz de $p'$ muda
+      pouco entre as iterações de um passo, então o CG converge em 1--3 iterações.
+      Na malha $128^2$ isso reduz o custo cerca de 2 vezes; a tolerância
+      ($10^{-10}$, e $10^{-13}$ na energia) preserva o balanço de energia.
+\end{itemize}
+
+\subsection{Precisão e limitações do método}
+\begin{itemize}
+\item \textbf{Espaço:} 2ª ordem no interior (CDS no momento, van Leer na energia).
+      As paredes curvas são em escada, o que é de 1ª ordem na posição da parede.
+      As cut-cells do gerador servem só para avaliar a representação da
+      geometria.
+\item \textbf{Tempo:} Euler implícito, de 1ª ordem. Oscilações de período curto
+      comparado com $\Delta t$ são amortecidas.
 \end{itemize}
 
 \begin{table}[H]\centering\small
 \begin{tabular}{@{}lll@{}}\toprule
 Aspecto & \texttt{nuclear\_cfd} & OpenFOAM / Fluent (típico) \\ \midrule
-Malha & cartesiana uniforme, deslocada & não estruturada, ajustada ao corpo \\
-Arranjo & MAC deslocado & colocalizado, com Rhie--Chow \\
-Pressão--velocidade & projeção de Chorin, explícita & SIMPLE/PISO/PIMPLE, implícitos \\
-Tempo & Euler explícito & implícito (Euler, Crank--Nicolson) \\
+Malha & cartesiana uniforme (\texttt{mesh2d}), desencontrada & não estruturada, ajustada ao corpo \\
+Arranjo & desencontrado & colocalizado, com Rhie--Chow \\
+Pressão--velocidade & SIMPLEC, implícito & SIMPLE/SIMPLEC/PISO/PIMPLE \\
+Convecção & upwind + correção adiada (CDS, TVD) & idem (vários esquemas) \\
+Tempo & Euler implícito & Euler implícito, BDF2, Crank--Nicolson \\
 Turbulência & nenhuma (laminar) & RANS/LES \\ \bottomrule
 \end{tabular}
 \caption{Comparação com códigos de volumes finitos de uso geral.}
@@ -390,53 +590,187 @@ volumétrica segue o perfil radial $J_0(2{,}405\,r/R_c)$ e 10\% da potência ent
 pelos canais.
 
 %======================================================================
-\section{Verificação}
+\section{Alterações em relação à versão anterior}\label{sec:alteracoes}
+
+A versão anterior do \texttt{nuclear\_cfd} usava um método de projeção de Chorin
+explícito. Esta versão troca o solver por volumes finitos SIMPLEC, com a formulação
+do \texttt{fvm-cfd}, e padroniza as saídas dos casos.
 
 \begin{table}[H]\centering\small
-\begin{tabular}{@{}lll@{}}\toprule
-Teste & Malha & Resultado \\ \midrule
-Cavidade com tampa, Re = 100 (Ghia et~al., 1982) & $64^2$ & erro máx.\ em $u$: 0,007 \\
-Cavidade com tampa, Re = 400 & $96^2$/$128^2$ & 0,038 / 0,028 \\
-Cavidade aquecida, Ra = $10^3$ (de Vahl Davis, 1983) & $64^2$ & Nu = 1,118 (ref.\ 1,118) \\
-Cavidade aquecida, Ra = $10^4$ & $64^2$ & Nu = 2,252 (ref.\ 2,243) \\
-Cavidade aquecida, Ra = $10^5$ & $64^2$ & Nu = 4,580 (ref.\ 4,519) \\
-Cavidade aquecida, Ra = $10^6$ & $128^2$ & Nu = 8,936 (ref.\ 8,800) \\
-Moderador: balanço de energia & $128^2$ & desbalanço $\sim10^{-12}$ da potência \\
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}p{3.3cm}p{5.6cm}p{5.6cm}@{}}\toprule
+Item & Antes & Agora \\ \midrule
+Pressão--velocidade & projeção de Chorin~\cite{chorin1968} não incremental (passo fracionado) &
+  SIMPLEC com equação de $p'$ e coeficiente $d$ de Van Doormaal--Raithby \\
+Tempo & Euler explícito; $\Delta t$ limitado por CFL $\le0{,}5$ e difusão &
+  Euler implícito com iterações externas; CFL = 2, sem limite de estabilidade;
+  regime permanente direto \\
+Momento & diferenças de Griebel~\cite{griebel1998} (híbrido \emph{donor-cell}), explícito &
+  coeficientes $a_P$/$a_{nb}$ (upwind) + correção adiada CDS, implícito,
+  sub-relaxado \\
+Energia & explícita, híbrida central/upwind &
+  implícita, upwind + correção adiada TVD van Leer \\
+Malha & classe \texttt{Grid} própria, com células fantasmas &
+  gerador \texttt{mesh2d} do \texttt{fvm-cfd}; arrays sem células fantasmas \\
+Paredes e sólidos & células fantasmas + penalização de Brinkman~\cite{angot1999} ($\eta\to0$) &
+  coeficientes de parede ($2D$ a meia célula) e faces sólidas com $d=0$ \\
+Bocais / jatos & velocidade-alvo imposta por Brinkman &
+  fonte de massa com quantidade de movimento, $s_{\text{in}}(\mathbf{u}_{\text{in}}-\mathbf{u})$ \\
+Contornos & \texttt{BoxBC} & \texttt{Parede(ut)}, \texttt{Simetria()},
+  \texttt{Temperatura(T)}, \texttt{Adiabatica()} por lado (como no \texttt{fvm-cfd}) \\
+Sistema de pressão & Poisson com LU fatorada uma vez & $p'$ com coeficientes
+  variáveis: PCG com pré-condicionador LU (ou SuperLU direto) \\
+Resíduos & RMS de $(\phi^{n+1}-\phi^n)/\Delta t$ normalizado pelos 5 primeiros passos &
+  resíduos das equações discretas, normalizados (padrão \texttt{fvm-cfd}),
+  por iteração externa \\
+Saídas & figuras soltas em \texttt{results/} &
+  uma pasta por caso: domínio com CC, malha, qualidade, convergência,
+  resultados, \texttt{simulacao.log} \\
+Piscina TRIGA & sem testes ponta a ponta; circuito com $Q=1$ ($u_{\text{in}}=10$) &
+  rodada nos três cenários; padrão $Q=1/4$ ($u_{\text{in}}=2{,}5$) \\
 \bottomrule
 \end{tabular}
+\caption{O que mudou na reformulação do solver.}
 \end{table}
+
+\paragraph{Efeito nos resultados.} A física modelada é a mesma. Nas cavidades os
+números mudam pouco, e a verificação (Seção~\ref{sec:verificacao}) mostra erros
+iguais ou menores que os da versão anterior (em Re = 400, de 0,028 para 0,003). No
+moderador a mudança é grande: $T^*_{\max}$ passa de cerca de 1,7 para 3,4 em
+Ri = 0,1 e de cerca de 7,8 para 11--12 em Ri = 1 e 10. Dois testes com Ri = 0,1
+mostram de onde vem a diferença:
+\begin{itemize}
+\item \textbf{Não é a convecção numérica.} Rodando o mesmo caso com upwind puro no
+  momento e na energia, $T^*_{\max}=3{,}33$, contra 3,39 com CDS/van Leer.
+\item \textbf{Não é só a malha.} Em $96^2$, $T^*_{\max}=3{,}13$; em $128^2$, 3,39. A
+  malha muda o pico em cerca de 8\%, não em um fator 2. O pico ainda cresce com o
+  refinamento, portanto não está convergido em malha.
+\item \textbf{É o modelo dos bocais.} A versão anterior impunha $|\mathbf{u}|=U_j=1$
+  em toda a região circular do bocal (penalização de Brinkman), o que acelera
+  também o fluido arrastado e injeta mais quantidade de movimento que a vazão do
+  bocal carrega. Agora o bocal é uma fonte de massa que injeta exatamente
+  $\dot m\,U_j$ por unidade de profundidade. Parte da massa sai da região do bocal
+  em todas as direções, e a velocidade no bocal fica entre 0,4 (média) e 0,8
+  (máximo). Com jatos mais fracos, a mistura é menor e os picos de temperatura
+  sobem.
+\end{itemize}
+O modelo novo conserva massa e quantidade de movimento de forma consistente com a
+equação de $p'$. Mesmo assim, os valores absolutos do moderador dependem de como o
+bocal é representado. Na comparação entre os regimes de Ri, os mecanismos
+(Seção~\ref{sec:interpretacao}) são os mesmos nas duas versões.
+
+%======================================================================
+\section{Estrutura de saída de cada caso}\label{sec:saidas}
+Todos os scripts de \texttt{cases/} gravam em \texttt{results/<caso>/} (classe
+\texttt{CaseDir}, a mesma ideia do \texttt{fvm-cfd}):
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}ll@{}}\toprule
+Arquivo & Conteúdo \\ \midrule
+\texttt{01\_dominio.png} & domínio, fronteiras numeradas e quadro com as condições de contorno \\
+\texttt{02\_malha.png} & malha completa e detalhe (arranjo desencontrado ou cut-cells) \\
+\texttt{02b\_qualidade\_malha.png} & qualidade ortogonal e dissimetria da malha (\texttt{mesh2d}) \\
+\texttt{02c\_qualidade\_geometria.png} & métricas das cut-cells (só paredes curvas) \\
+\texttt{malha.json} & estatísticas e métricas da malha \\
+\texttt{03\_convergencia.png} & curva de convergência \\
+\texttt{03\_residuos.csv} & resíduos de todas as iterações \\
+\texttt{04\_resultados.png} & resultados do caso \\
+\texttt{resultados.json} & números do caso \\
+\texttt{simulacao.log} & log completo da execução (tudo o que aparece no console) \\
+\texttt{estado.npz} & estado final (piscina; ponto de partida de outro cenário) \\
+\texttt{checkpoint.pkl} & estado para retomar (só durante a simulação transiente) \\ \bottomrule
+\end{tabular}
+\end{table}
+O comando \texttt{python cases/convergence\_overview.py} junta as curvas de
+convergência de todos os casos de \texttt{results/}, inclusive dos que ainda estão
+rodando, em \texttt{results/convergencia\_todos.png}
+(figura~\ref{fig:conv-todos}).
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{convergencia_todos.png}
+\caption{Painel de convergência de todos os casos. Casos permanentes: resíduos
+por iteração SIMPLEC até a tolerância $10^{-6}$. Casos transientes: resíduo na
+última iteração de cada passo de tempo, sempre abaixo da tolerância $10^{-4}$.}
+\label{fig:conv-todos}
+\end{figure}
+
+%======================================================================
+\section{Verificação}\label{sec:verificacao}
+
+\input{verificacao.tex}
 Os valores de referência foram transcritos de memória para
 \texttt{reference\_data.py}; confira-os nos artigos originais.
 
 \begin{lstlisting}
-python cases/lid_driven_cavity.py --re 100 --n 64 --monitor
-python cases/heated_cavity.py --ra 1e5 --n 64 --monitor
+python cases/lid_driven_cavity.py --re 100 --n 64
+python cases/lid_driven_cavity.py --re 400 --n 128
+python cases/heated_cavity.py --ra 1e5 --n 64
+python -m pytest -q tests
 \end{lstlisting}
 
 \begin{figure}[H]\centering
-\includegraphics[width=0.38\textwidth]{lid_cavity_Re100.png}\hfill
-\includegraphics[width=0.58\textwidth]{heated_cavity_Ra1e+05.png}
-\caption{Esquerda: perfil de $u$ na linha central comparado com Ghia et~al.
-Direita: cavidade aquecida, Ra = $10^5$.}
+\includegraphics[width=\textwidth]{lid_Re100_n64/01_dominio.png}
+\caption{Domínio e condições de contorno da cavidade com tampa
+(\texttt{01\_dominio.png}).}
 \end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{lid_Re100_n64/02_malha.png}
+\caption{Malha do gerador \texttt{mesh2d} e, à direita, o arranjo desencontrado no
+canto da tampa: $p$ e $T$ nos centros, $u$ e $v$ nas faces, e os volumes de
+controle de $p$ e de $u$.}\label{fig:malha-lid}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.85\textwidth]{lid_Re100_n64/02b_qualidade_malha.png}
+\caption{Estatísticas e métricas da malha (\texttt{mesh2d.quality\_report}): numa
+malha cartesiana uniforme todas as células têm qualidade ortogonal 1 e
+dissimetria 0.}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\textwidth]{lid_Re100_n64/03_convergencia.png}\hfill
+\includegraphics[width=0.49\textwidth]{heated_Ra1e+05_n64/03_convergencia.png}
+\caption{Curvas de convergência do SIMPLEC em regime permanente. Esquerda:
+cavidade com tampa, Re = 100. Direita: cavidade aquecida, Ra = $10^5$. Os resíduos
+caem até a tolerância de $10^{-6}$.}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{lid_Re100_n64/04_resultados.png}\\
+\includegraphics[width=\textwidth]{heated_Ra1e+05_n64/04_resultados.png}
+\caption{Cima: linhas de corrente e perfil de $u$ na linha central comparado com
+Ghia et~al. Baixo: isotermas e linhas de corrente da cavidade aquecida,
+Ra = $10^5$.}
+\end{figure}
+
+O log de cada execução (\texttt{simulacao.log}) traz o cabeçalho do caso, o
+relatório da malha, a descrição do solver, a tabela de resíduos e o resumo final.
+Trecho da cavidade com tampa:
+\lstinputlisting[firstline=1,lastline=200]{log_lid.txt}
 
 %======================================================================
 \section{Passo a passo: tanque moderador}
 
-\subsection{Etapa 1 --- domínio e malha}
+\subsection{Etapa 1 --- domínio e condições de contorno}
 \begin{lstlisting}
 python cases/moderator_tank.py --mesh-only --n 128
 \end{lstlisting}
-O script gera três figuras em \texttt{results/} e imprime as estatísticas:
-
 \begin{figure}[H]\centering
-\includegraphics[width=0.48\textwidth]{mesh_n128_domain.png}
+\includegraphics[width=\textwidth]{moderator_Ri1_n128/01_dominio.png}
 \caption{Domínio: tanque, núcleo (fonte $J_0$), canais, bocais com a direção dos
-jatos e saída.}
+jatos, saída e o quadro com as condições de contorno e as fontes de cada
+fronteira.}
 \end{figure}
 
+\subsection{Etapa 2 --- malha, estatísticas e métricas}
+A malha computacional é gerada pelo \texttt{mesh2d} (retângulo $2{,}16\times2{,}16$,
+$128\times128$ volumes). O script imprime o relatório da malha
+(\texttt{mesh2d.format\_report}): nós, elementos, faces, qualidade ortogonal e
+dissimetria por faixas. Em seguida imprime as estatísticas da representação da
+parede curva por cut-cells.
+
 \begin{figure}[H]\centering
-\includegraphics[width=\textwidth]{mesh_n128_grid.png}
+\includegraphics[width=\textwidth]{moderator_Ri1_n128/02_malha.png}
 \caption{Malha cartesiana com cut-cells coloridas pela qualidade ortogonal. Em
 vermelho, a parede em escada que o solver usa; em azul, a geometria exata.}
 \end{figure}
@@ -449,7 +783,8 @@ biblioteca \texttt{shapely}; cada trecho curvo dentro de uma célula vira uma co
 As células internas continuam quadrados perfeitos.
 
 \subsubsection*{Métricas de qualidade}
-Para cada célula poligonal com vértices em ordem anti-horária:
+Para cada célula poligonal com vértices em ordem anti-horária (as mesmas
+definições do \texttt{mesh2d}):
 \begin{description}
 \item[Qualidade ortogonal (OQ)] (definição do Ansys Fluent adaptada a 2D). Para
 cada aresta $f$: $\mathbf{A}_f$ é a normal externa, $\mathbf{c}_f$ o vetor do
@@ -476,15 +811,18 @@ centróide às arestas, $|\hat{\mathbf{n}}_f\cdot(\mathbf{x}_f-\mathbf{x}_c)|$.
 \item[Fração de área] área da cut-cell dividida por $h^2$. Células muito
 pequenas ($<1\%$) são o problema clássico dos métodos cut-cell.
 \end{description}
-A busca não devolveu a equação literal de dissimetria do Fluent; usamos a fórmula
-equiangular padrão da literatura de malhas.
 
 \begin{figure}[H]\centering
-\includegraphics[width=\textwidth]{mesh_n128_quality.png}
-\caption{Histogramas das métricas e tabela de estatísticas.}
+\includegraphics[width=0.8\textwidth]{moderator_Ri1_n128/02b_qualidade_malha.png}
+\caption{Métricas da malha computacional (\texttt{mesh2d}): quadriláteros
+perfeitos.}
+\end{figure}
+\begin{figure}[H]\centering
+\includegraphics[width=0.9\textwidth]{moderator_Ri1_n128/02c_qualidade_geometria.png}
+\caption{Histogramas das métricas das cut-cells e tabela de estatísticas.}
 \end{figure}
 
-\subsection{Etapa 2 --- aprovação do usuário}
+\subsection{Etapa 3 --- aprovação do usuário}
 Depois de mostrar as figuras, as estatísticas e os avisos automáticos (OQ mínima
 $\le 0{,}01$, células com menos de 1\% da área, dissimetria $>0{,}95$, erro de
 área da escada $>2\%$), o script pergunta:
@@ -499,121 +837,189 @@ Aprovar domínio e malha e iniciar a simulação? [s/N/r = remalhar]
 \end{itemize}
 Para rodadas automáticas, use \texttt{--yes}. Sem entrada (EOF), a simulação é
 cancelada com uma mensagem. Com \texttt{--live} e uma tela disponível, as figuras
-abrem em janelas.
+e a curva de convergência abrem em janelas.
 
-\subsection{Etapa 3 --- simulação, resíduos e convergência}
+\subsection{Etapa 4 --- simulação, log e convergência}
 \begin{lstlisting}
-python cases/moderator_tank.py --ri 1 --n 128 --t-end 150
+python cases/moderator_tank.py --ri 1 --n 128 --t-end 600 --yes
 \end{lstlisting}
-Durante a simulação o monitor imprime uma linha a cada \texttt{--log-every} passos:
-\begin{lstlisting}
-      iter         t      x-mom      y-mom    energia   contin.        dt tempo(s)
-         1     0.015  1.000e+00  1.000e+00  1.000e+00   1.1e-12  1.50e-02      0.0
-       100     0.765  6.753e-03  4.996e-03  9.723e-01   1.4e-14  4.77e-03      0.2
-\end{lstlisting}
+O monitor imprime uma linha a cada \texttt{--log-every} iterações externas (padrão
+10), com o número da iteração, o passo de tempo, $t^*$, os quatro resíduos e o
+tempo de processamento. A cada 10\% do tempo final sai também um resumo físico
+($T^*$ máxima e de saída). O log é gravado linha a linha, de modo que pode ser
+acompanhado enquanto o caso roda, e a figura de convergência é redesenhada a cada
+30~s. Trecho do \texttt{simulacao.log}:
+\lstinputlisting{log_moderador.txt}
 \begin{itemize}
-\item \textbf{x-mom, y-mom, energia}: RMS da taxa de variação
-      $(\phi^{n+1}-\phi^n)/\Delta t$, normalizada pelo maior valor dos 5
-      primeiros passos (como os ``scaled residuals'' do Fluent). Em regime
-      permanente tendem a zero; num escoamento oscilatório estabilizam num
-      patamar.
-\item \textbf{contin.}: $\max|\nabla\cdot\mathbf{u}-s|$ após a projeção ---
-      mostra a conservação de massa até o arredondamento.
+\item \textbf{x-mom, y-mom, energia}: resíduos normalizados das equações
+      discretas~\eqref{eq:discreta}.
+\item \textbf{continuidade}: desbalanço de massa antes da correção de $p'$.
+      Depois da correção a divergência discreta é nula no arredondamento
+      ($\max|\nabla\cdot\mathbf{u}-s|\sim10^{-14}$).
 \end{itemize}
-Os resíduos de todos os passos vão para \texttt{results/<caso>\_residuals.csv} e a
-curva \texttt{<caso>\_convergence.png} é regravada periodicamente (ou exibida ao
-vivo com \texttt{--live}).
 
 \begin{figure}[H]\centering
-\includegraphics[width=0.49\textwidth]{cavity_Ra1e+05_n64_convergence.png}\hfill
-\includegraphics[width=0.49\textwidth]{moderator_Ri1_n128_convergence.png}
-\caption{Curvas de convergência. Esquerda: cavidade aquecida, que converge para
-regime permanente (resíduos caem seis ordens). Direita: moderador com Ri = 1, em
-que os resíduos de momento estabilizam num patamar oscilante e a continuidade
-fica em cerca de $10^{-11}$.}
+\includegraphics[width=\textwidth]{moderator_Ri1_n128/03_convergencia.png}
+\caption{Convergência do moderador com Ri = 1. (a) Resíduos em todas as
+iterações externas: dentro de cada passo caem até a tolerância $10^{-4}$ (dente de
+serra). (b) Resíduo na última iteração de cada passo e número de iterações
+externas por passo (cinza).}
 \end{figure}
 
-\subsection{Etapa 4 --- resultados}
+\paragraph{Pausar e retomar.} Ao fim de cada um dos 200 blocos de tempo o caso
+grava \texttt{checkpoint.pkl} na sua pasta (campos, contadores, diagnósticos e
+históricos). Para pausar, crie o arquivo \texttt{PARAR} na pasta do caso: a
+simulação grava o checkpoint e sai. Interromper com Ctrl+C ou desligar o
+computador perde no máximo o bloco em andamento. Para continuar:
 \begin{lstlisting}
-python cases/moderator_tank.py --ri 0.1 --t-end 150 --yes
+python cases/moderator_tank.py --ri 1 --resume
+\end{lstlisting}
+Os parâmetros são lidos do checkpoint; o log, o CSV de resíduos e a curva de
+convergência continuam da mesma iteração, e o resultado é idêntico ao de uma
+execução sem pausa (\texttt{tests/test\_outputs.py}).
+
+\subsection{Etapa 5 --- resultados}
+\begin{lstlisting}
+python cases/moderator_tank.py --ri 0.1 --yes
 python cases/moderator_tank.py --ri 1   --t-end 600 --yes
 python cases/moderator_tank.py --ri 10  --t-end 600 --yes
 \end{lstlisting}
-(\texttt{--sweep} roda os três valores de Ri com o mesmo \texttt{--t-end}; para Ri
-$\geq$ 1 use $t^*\approx600$, como explicado abaixo.)
+(\texttt{--sweep} roda os três valores de Ri em sequência; os três comandos acima
+podem rodar em paralelo.)
 
 \begin{figure}[H]\centering
-\includegraphics[width=\textwidth]{moderator_Ri0.1_n128.png}\\
-\includegraphics[width=\textwidth]{moderator_Ri1_n128.png}\\
-\includegraphics[width=\textwidth]{moderator_Ri10_n128.png}
+\includegraphics[width=\textwidth]{moderator_Ri0.1_n128/04_resultados.png}\\
+\includegraphics[width=\textwidth]{moderator_Ri1_n128/04_resultados.png}\\
+\includegraphics[width=\textwidth]{moderator_Ri10_n128/04_resultados.png}
 \caption{Temperatura e linhas de corrente (esquerda) e históricos de $T^*$ máxima e
 de saída (direita) para Ri = 0,1, 1 e 10.}
 \end{figure}
 
 \input{resultados.tex}
 
+\input{interpretacao.tex}
+
+%======================================================================
+\section{Piscina de reator de pesquisa (tipo TRIGA)}\label{sec:piscina}
+
+Corte vertical de uma piscina $W\times2W$ com o núcleo (bloco poroso aquecido,
+Darcy $\mathrm{Da}=K/W^2=10^{-3}$) perto do fundo. A água aquecida sobe como uma
+pluma e se acumula no topo. Um circuito de resfriamento aspira água quente por uma
+tomada (sumidouro de massa) e devolve água fria por um retorno (fonte de massa
+com quantidade de movimento). As escalas são as da pluma térmica plana,
+$U=(g\beta P'/\rho c_p)^{1/3}$, com $t_{\text{ref}}=W/U$ e
+$\Delta T_{\text{ref}}=P'/(\rho c_p U W)$, o que dá empuxo adimensional $b=1$.
+Há três cenários:
+\begin{itemize}
+\item \texttt{operacao}: potência nominal, circuito ligado ($Q=1/4$, ou seja, o
+      fluido aquece $\Delta T^*=4$ no circuito);
+\item \texttt{desligamento}: calor de decaimento de Way--Wigner, circuito ligado;
+\item \texttt{perda\_resfriamento}: calor de decaimento com o circuito desligado.
+\end{itemize}
+Os dois últimos partem do estado final da operação:
+\begin{lstlisting}
+python cases/pool_triga.py --scenario operacao --yes
+python cases/pool_triga.py --scenario desligamento --initial results/pool_operacao_n64/estado.npz --yes
+python cases/pool_triga.py --scenario perda_resfriamento --initial results/pool_operacao_n64/estado.npz --yes
+\end{lstlisting}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{pool_operacao_n64/01_dominio.png}
+\caption{Domínio e condições de contorno da piscina (cenário de operação).}
+\end{figure}
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{pool_operacao_n64/03_convergencia.png}
+\caption{Convergência do SIMPLEC transiente na piscina (operação).}
+\end{figure}
+
+\input{piscina.tex}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{pool_operacao_n64/04_resultados.png}\\
+\includegraphics[width=\textwidth]{pool_desligamento_n64/04_resultados.png}\\
+\includegraphics[width=\textwidth]{pool_perda_resfriamento_n64/04_resultados.png}
+\caption{Piscina: operação (cima), desligamento com o circuito ligado (meio) e
+perda de resfriamento (baixo); os dois últimos partem do estado final da
+operação. Campo de $T^*$ com linhas de corrente, históricos de temperatura,
+potência no núcleo e perfis horizontais médios de $T^*$ (estratificação).}
+\end{figure}
+
 \paragraph{Interpretação.}
 \begin{itemize}
-\item \textbf{Ri = 0,1 (convecção forçada).} Os jatos sobem pela parede, se
-  encontram no topo e descem pelo centro, contra o empuxo. O escoamento fica
-  estacionário, e o fluido mais quente ($T^*_{\max}\approx1{,}7$) se acumula
-  na região central inferior, perto da saída.
-\item \textbf{Ri = 1 e Ri = 10 (convecção mista e natural).} O empuxo vence os
-  jatos: a água fria injetada, mais densa, não chega ao topo e recircula na
-  metade inferior. Acima de $y\approx0{,}25R$ forma-se uma \textbf{camada quente
-  estavelmente estratificada}, que só troca calor com o restante do tanque por
-  difusão e por arrasto lento na interface. Por isso: (i)~o transiente térmico é
-  longo (cerca de $t^*\approx400$--$600$, contra cerca de 50 em Ri = 0,1);
-  (ii)~a temperatura máxima é cerca de 4,5 vezes maior ($T^*_{\max}\approx7{,}8$);
-  (iii)~o escoamento oscila (resíduos de momento num patamar de cerca de
-  $10^{-2}$). Em Ri = 10 o valor ainda sobe devagar em $t^*=600$; a ``oscilação''
-  da tabela inclui essa deriva.
-\item \textbf{Consequência de projeto (qualitativa).} A margem de subresfriamento
-  local depende de qual mecanismo domina. Quando o empuxo vence, o ponto quente
-  migra para o topo do tanque e fica muito acima da temperatura de saída. Por isso
-  a temperatura de saída sozinha não basta para avaliar o moderador.
-\item \textbf{Conservação.} Em todos os casos a $T^*$ de saída tende a 1 e o
-  desbalanço de energia por passo é menor que $10^{-9}$ da potência.
+\item \textbf{Operação.} A pluma que sai do núcleo é instável: oscila e se desprende
+  em bolsões quentes, e $T^*_{\max}$ varia entre cerca de 8 e 18 sem chegar a um
+  regime estacionário. Na média a piscina se equilibra em $\bar T^*\approx4{,}4$,
+  coerente com o aquecimento $\Delta T^*=4$ do circuito à potência nominal. O
+  retorno frio do circuito entra como um jato lateral (região escura) que separa
+  uma metade superior mais quente de uma inferior mais fria (estratificação
+  $\approx0{,}43$). O SIMPLEC precisa de cerca de 10 iterações por passo, porque o
+  escoamento muda a cada passo.
+\item \textbf{Desligamento (circuito ligado).} A potência cai para 3,7\% em
+  poucos segundos físicos e para 0,9\% em $t^*=150$ (Way--Wigner). O circuito
+  continua retirando calor, e a piscina esfria de $\bar T^*=4{,}4$ para 0,29. O
+  retorno frio passa a encher a parte de cima, e a estratificação se inverte
+  ($-0{,}35$): o pouco calor que resta fica preso num bolsão junto ao núcleo, onde
+  ainda está o ponto mais quente ($T^*_{\max}\approx1{,}06$). A pluma enfraquece
+  (velocidade máxima de 3,8 para 2,4).
+\item \textbf{Perda de resfriamento.} Sem o circuito, o calor de decaimento se
+  acumula: $\bar T^*$ sobe de 4,4 para 5,3 em $t^*=150$, em linha com a integral da
+  potência de decaimento. Os picos desaparecem ($T^*_{\max}$ de 11,8 para 5,6) e a
+  piscina fica quase uniforme, mas a camada abaixo do núcleo, sem escoamento,
+  continua mais fria e aquece só por difusão. A pluma de decaimento é cerca de 10
+  vezes mais lenta que na operação.
+\item \textbf{Conservação.} O desbalanço global de energia por passo fica abaixo
+  de $10^{-9}$ da potência nominal nos três cenários.
 \end{itemize}
-Lembre que Re = 200 é várias ordens de grandeza menor que o real. Num moderador
-turbulento, a mistura turbulenta reduziria muito a estratificação e os picos de
-temperatura. As conclusões aqui são sobre mecanismos, não sobre valores.
 
 %======================================================================
 \section{Criando um caso novo}
-O solver é genérico. Um caso mínimo:
+O solver é genérico. Um caso mínimo, com as mesmas etapas dos casos prontos:
 \begin{lstlisting}[language=Python]
-from nuclear_cfd import Grid, Solver, BoxBC
+from nuclear_cfd import Grid, SimplecSolver, Temperatura
+from nuclear_cfd.casefiles import CaseDir
+from nuclear_cfd.mesh import mesh2d_report, plot_cartesian_mesh
 from nuclear_cfd.monitor import ConvergenceMonitor
 
-g = Grid(nx=64, ny=64, lx=1.0, ly=1.0)
-s = Solver(g, nu=0.71, alpha=1.0, buoyancy=1e4 * 0.71,
-           bc=BoxBC(T_left=0.5, T_right=-0.5))
-# opcional: s.solid, s.insulated, s.q, s.s, s.T_in, s.H, s.T_ch ...
-mon = ConvergenceMonitor("meu_caso", "results", every=500)
-s.run(t_end=0.5, steady_tol=1e-3, callback=mon)
-mon.close()
+g = Grid.generate(64, 64, 1.0, 1.0)            # malha do gerador mesh2d
+s = SimplecSolver(g, nu=0.71, alpha=1.0, buoyancy=1e4 * 0.71,
+                  termicos={"esquerda": Temperatura(0.5),
+                            "direita": Temperatura(-0.5)},
+                  alpha_u=0.7, u_ref=100.0)
+# opcional: s.solid, s.insulated, s.q, s.s, s.u_in, s.v_in, s.T_in,
+#           s.drag_u, s.drag_v, s.q_time ...
+caso = CaseDir("results", "meu_caso")
+with caso.logging():                           # grava simulacao.log
+    mesh2d_report(g, caso)                     # malha.json e 02b
+    plot_cartesian_mesh(g, caso.malha, "minha malha")
+    mon = ConvergenceMonitor(caso.residuos, caso.convergencia, "meu caso",
+                             tol=1e-6, every=50)
+    s.run_steady(max_iter=5000, tol=1e-6, callback=mon)   # permanente
+    # ou: s.cfl, s.dt = 2.0, 0.1; s.run(t_end=50.0, callback=mon)
+    mon.close()
 \end{lstlisting}
-Para geometrias curvas, descreva-as em \texttt{geometry.py} (círculos) e use
-\texttt{build\_cut\_cells} e \texttt{approve\_mesh} de \texttt{mesh.py}.
+Para geometrias curvas, descreva-as em \texttt{geometry.py} e use
+\texttt{build\_cut\_cells}, \texttt{plot\_mesh\_report} e \texttt{approve\_mesh} de
+\texttt{mesh.py}. A figura de domínio com as condições de contorno pode seguir os
+modelos de \texttt{figures.py}.
 
 %======================================================================
 \section{Limitações}
 \begin{itemize}
-\item Re e Ra reais de um moderador de PHWR são ordens de grandeza maiores e o
-      escoamento é turbulento e 3D; o modelo aqui é laminar e 2D. Os
-      resultados são \textbf{qualitativos} e não servem para projeto nem
-      licenciamento.
-\item A geometria é genérica (rede quadrada de canais, dois bocais e uma
-      saída), não a de uma usina real.
-\item Precisão espacial entre 1ª e 2ª ordem (difusão numérica do esquema
-      híbrido) e paredes em escada.
-\item Próximos passos: modelo de turbulência, difusão implícita, esquema TVD
-      para a energia, piscina tipo TRIGA, circuito de circulação natural e
-      vareta combustível em $r$--$z$.
+\item Re e Ra reais de um moderador de PHWR e de uma piscina de reator são ordens
+      de grandeza maiores, e os escoamentos são turbulentos e 3D; o modelo aqui é
+      laminar e 2D. Os resultados são \textbf{qualitativos} e não servem para
+      projeto nem licenciamento.
+\item A geometria é genérica (rede quadrada de canais, dois bocais e uma saída),
+      não a de uma usina real.
+\item Paredes curvas em escada (1ª ordem na posição) e tempo de 1ª ordem (Euler
+      implícito).
+\item O custo do SIMPLEC transiente cresce com o número de iterações externas por
+      passo; a malha $128^2$ do moderador leva da ordem de meia hora por valor de
+      Ri até $t^*=150$ num computador pessoal.
+\item Próximos passos: modelo de turbulência, BDF2 no tempo, multigrid para $p'$,
+      circuito de circulação natural e vareta combustível em $r$--$z$.
 \end{itemize}
 
-%======================================================================
 \begin{thebibliography}{99}
 \bibitem{harlow1965} F.~H.~Harlow, J.~E.~Welch. Numerical calculation of
   time-dependent viscous incompressible flow of fluid with free surface.
@@ -625,6 +1031,16 @@ Para geometrias curvas, descreva-as em \texttt{geometry.py} (círculos) e use
   SIAM, Philadelphia, 1998.
 \bibitem{patankar1980} S.~V.~Patankar. \emph{Numerical Heat Transfer and Fluid
   Flow}. Hemisphere, 1980.
+\bibitem{vandoormaal1984} J.~P.~Van Doormaal, G.~D.~Raithby. Enhancements of the
+  SIMPLE method for predicting incompressible fluid flows. \emph{Numerical Heat
+  Transfer} 7 (1984) 147--163.
+\bibitem{khosla1974} P.~K.~Khosla, S.~G.~Rubin. A diagonally dominant second-order
+  accurate implicit scheme. \emph{Computers \& Fluids} 2 (1974) 207--209.
+\bibitem{versteeg2007} H.~K.~Versteeg, W.~Malalasekera. \emph{An Introduction to
+  Computational Fluid Dynamics: The Finite Volume Method}. 2.\ ed., Pearson, 2007.
+\bibitem{vanleer1974} B.~van Leer. Towards the ultimate conservative difference
+  scheme II. Monotonicity and conservation combined in a second-order scheme.
+  \emph{Journal of Computational Physics} 14 (1974) 361--370.
 \bibitem{ferziger2002} J.~H.~Ferziger, M.~Peri\'c. \emph{Computational Methods
   for Fluid Dynamics}. 3.\ ed., Springer, 2002.
 \bibitem{angot1999} P.~Angot, C.-H.~Bruneau, P.~Fabrie. A penalization method

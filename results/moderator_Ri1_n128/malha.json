@@ -1,0 +1,104 @@
+{
+  "nome": "moderador_128x128",
+  "nos": 16641,
+  "elementos": 16384,
+  "tipos": {
+    "quadriláteros": 16384
+  },
+  "faces": 33024,
+  "faces_contorno": 512,
+  "area_total": 4.6656,
+  "qualidade_ortogonal": {
+    "definicao": "slide",
+    "min": 1.0,
+    "media": 1.0,
+    "max": 1.0,
+    "classe_minimo": "Excelente",
+    "faixas": {
+      "Excelente": {
+        "n": 16384,
+        "%": 100.0
+      },
+      "Muito bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Aceitável": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Ruim": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Inaceitável": {
+        "n": 0,
+        "%": 0.0
+      }
+    },
+    "pior_celula": {
+      "indice": 0,
+      "centroide": [
+        -1.071562499999979,
+        -1.071562499999979
+      ]
+    }
+  },
+  "dissimetria": {
+    "definicao": "equiangular normalizada",
+    "min": 0.0,
+    "media": 0.0,
+    "max": 0.0,
+    "classe_maximo": "Excelente",
+    "faixas": {
+      "Excelente": {
+        "n": 16384,
+        "%": 100.0
+      },
+      "Muito bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Bom": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Aceitável": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Ruim": {
+        "n": 0,
+        "%": 0.0
+      },
+      "Inaceitável": {
+        "n": 0,
+        "%": 0.0
+      }
+    },
+    "pior_celula": {
+      "indice": 0,
+      "centroide": [
+        -1.071562499999979,
+        -1.071562499999979
+      ]
+    }
+  },
+  "volumes_de_controle": {
+    "nx": 128,
+    "ny": 128,
+    "dx": 0.016875,
+    "dy": 0.016875,
+    "incognitas_u": 16256,
+    "incognitas_v": 16256,
+    "incognitas_p_T": 16384
+  },
+  "elementos_ativos": {
+    "descricao": "volumes de moderador (fluido)",
+    "elementos": 9832
+  }
+}
