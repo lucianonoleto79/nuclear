@@ -40,6 +40,164 @@ pressurizada).
 4. Vareta de combustível em r–z: condução conjugada pastilha/gap/revestimento
    com convecção no canal.
 
+## Descrição dos casos
+
+Os quatro casos simulados estão descritos abaixo, todos na mesma estrutura:
+descrição, caso físico, referência, domínio com as condições de contorno e
+grandezas calculadas. O mesmo conteúdo, com as equações, está em PDF em
+[`docs/casos/casos.pdf`](docs/casos/casos.pdf). Os dois primeiros casos são de
+verificação do solver; os dois últimos são as aplicações nucleares.
+
+Em todos os casos as equações são as de Navier–Stokes incompressíveis em 2D,
+adimensionais, com energia e empuxo de Boussinesq quando há temperatura. A
+pressão tem `∂p'/∂n = 0` nas paredes e o nível de `p` é fixado numa célula.
+
+### Caso 1 — Cavidade com tampa deslizante (`cases/lid_driven_cavity.py`)
+
+* **Descrição:** cavidade quadrada fechada, cheia de fluido, cuja tampa se move
+  com velocidade constante e arrasta o fluido. Forma-se um vórtice principal e
+  vórtices secundários nos cantos de baixo. Regime permanente, isotérmico.
+* **Caso físico:** escoamento viscoso recirculante dirigido por cisalhamento. É o
+  problema-padrão de verificação da parte de quantidade de movimento e do
+  acoplamento pressão–velocidade (SIMPLEC). Não representa um componente nuclear.
+* **Referência:** U. Ghia, K. N. Ghia, C. T. Shin, *J. Comput. Phys.* 48 (1982)
+  387–411: perfil de `u` na linha central vertical para Re = 100 e 400.
+* **Domínio:** quadrado `L × L`, com `L = 1`, `U_tampa = 1` e `ρ = 1`. Parâmetro:
+  `Re = U L / ν` (100 com malha 64², 400 com 128²). Condição inicial: fluido em repouso.
+
+  ![Domínio da cavidade com tampa](results/lid_Re100_n64/01_dominio.png)
+
+  | fronteira | velocidade | temperatura |
+  |---|---|---|
+  | tampa (`y = 1`) | `u = 1`, `v = 0` (`Parede(ut = 1)`) | — |
+  | paredes laterais e fundo | `u = v = 0` (`Parede()`) | — |
+
+* **Grandezas calculadas:** campos de `u`, `v` e `p`; módulo `|u|`; função de
+  corrente `ψ` e seu mínimo `ψ_min` (intensidade do vórtice principal); perfil de
+  `u` em `x = 0,5` e erro máximo contra Ghia; divergência discreta máxima
+  `max|∇·u|`; resíduos normalizados (x-mom, y-mom, continuidade) por iteração;
+  número de iterações e tempo de CPU.
+
+### Caso 2 — Cavidade diferencialmente aquecida (`cases/heated_cavity.py`)
+
+* **Descrição:** cavidade quadrada fechada com uma parede vertical quente e a
+  oposta fria; topo e fundo isolados. O fluido sobe junto à parede quente, desce
+  junto à fria e forma uma célula de convecção natural. Regime permanente.
+* **Caso físico:** convecção natural em cavidade fechada, o mecanismo que domina o
+  resfriamento passivo, as piscinas e o tanque moderador. Verifica a energia, o
+  acoplamento com o empuxo (Boussinesq) e o cálculo do fluxo de calor na parede.
+* **Referência:** G. de Vahl Davis, *Int. J. Numer. Methods Fluids* 3 (1983)
+  249–264: solução de referência (*benchmark*), Nusselt médio para Ra = 1e3 a 1e6.
+* **Domínio:** quadrado `L × L`, com as escalas `L`, `α/L` e
+  `T* = (T − T_m)/(T_q − T_f)` no intervalo [−0,5; 0,5], que levam a `ν* = Pr`,
+  `α* = 1` e empuxo `b = Ra·Pr`. Parâmetros: `Ra = gβΔT L³/(να)` de 1e3 a 1e6 e
+  `Pr = 0,71` (ar). Malha 64² (Ra ≤ 1e5) ou 128² (Ra = 1e6).
+
+  ![Domínio da cavidade aquecida](results/heated_Ra1e+05_n64/01_dominio.png)
+
+  | fronteira | velocidade | temperatura |
+  |---|---|---|
+  | parede quente (`x = 0`) | `u = v = 0` | `T* = +0,5` |
+  | parede fria (`x = 1`) | `u = v = 0` | `T* = −0,5` |
+  | topo e fundo | `u = v = 0` | adiabática (`∂T/∂n = 0`) |
+
+* **Grandezas calculadas:** campos de `T*`, `u`, `v` e `p`; isotermas; função de
+  corrente e `|ψ|máx`; **número de Nusselt médio** na parede quente
+  (`Nu = −∫ ∂T*/∂x dy`, derivada de 2ª ordem na parede) e seu erro relativo contra
+  de Vahl Davis; `max|∇·u|`; resíduos (x-mom, y-mom, continuidade, energia).
+
+### Caso 3 — Tanque moderador de um PHWR (`cases/moderator_tank.py`)
+
+* **Descrição:** seção transversal circular do tanque moderador (calandria),
+  atravessada por uma rede quadrada de canais de refrigerante. O moderador é
+  aquecido no volume e pelos canais e é resfriado por um circuito externo que
+  reinjeta água fria por dois bocais laterais (jatos verticais para cima) e a
+  retira por uma saída no fundo. O escoamento resulta da competição entre os jatos
+  (convecção forçada) e o empuxo (convecção natural). Transiente.
+* **Caso físico:** termo-hidráulica do moderador de água pesada de um reator PHWR
+  (tipo CANDU/Atucha). A questão de segurança é a formação de pontos quentes
+  (subresfriamento local do moderador) em função do número de Richardson. A
+  geometria é genérica, não a de uma usina real. O caso é 2D, laminar e qualitativo.
+* **Referência:** S. F. Corzo, D. E. Ramajo, N. M. Nigro, estudos de CFD do
+  tanque moderador de PHWR, *Applied Thermal Engineering* (2015 e 2016),
+  <https://ri.conicet.gov.ar/handle/11336/38227>: aquecimento por termalização
+  de nêutrons e pelos canais, competição jatos × empuxo e validade da aproximação
+  de Boussinesq.
+* **Domínio:** disco de raio `R = 1` dentro de uma caixa `2,16 × 2,16` (as células
+  externas ficam inativas), malha 128². Escalas: `R`, a velocidade do jato `U_j`
+  e `T* = (T − T_in)/ΔT_ref`, com `ΔT_ref = P/(ρ c_p Q)` (logo `T*` de mistura na
+  saída → 1). Parâmetros: `Re = U_j R/ν = 200`, `Pr = 3`, `Ri = gβΔT_ref R/U_j² = 0,1; 1; 10`.
+  Geometria: 52 canais de raio 0,045 com passo 0,20, dentro do núcleo `r < 0,85`;
+  bocais de largura 0,10 encostados na parede em `x = ±0,925`; saída de raio 0,08
+  no fundo. Condição inicial: repouso, `T* = 0`.
+
+  ![Domínio do tanque moderador](results/moderator_Ri1_n128/01_dominio.png)
+
+  | fronteira / região | velocidade | temperatura / calor |
+  |---|---|---|
+  | parede do tanque (`r = R`) | não deslizamento (parede em escada, `d = 0`) | adiabática |
+  | canais de refrigerante | sólidos, `u = v = 0` | conduzem calor; 10% da potência, fonte uniforme |
+  | núcleo (`r < 0,85`) | fluido | 90% da potência no moderador, perfil `J0(2,405 r/R_c)` |
+  | bocais de injeção (2) | fonte de massa `Q = 0,1` cada, jato `|u| = 1` a 90° (para cima) | `T_in = 0` |
+  | saída (fundo) | sumidouro de massa `−0,2` | o fluido sai com a `T` local |
+
+  Empuxo `b = Ri` na direção `+y` (`g = −g ê_y`). Potência total `P = 0,2` (igual à vazão).
+
+* **Grandezas calculadas:** campos de `T*`, `u`, `v` e `p` e linhas de corrente;
+  históricos no tempo de `T*máx`, `T*` médio do moderador e `T*` de mistura na
+  saída; médias de `T*máx` e de `T*` de saída e amplitude de oscilação de `T*máx`
+  na janela final (últimos 20%); calor removido / potência; desbalanço global de energia /
+  potência; `max|∇·u|`; número de passos de tempo e iterações SIMPLEC por passo;
+  resíduos (x-mom, y-mom, continuidade, energia). A tabela de todos os `Ri` está em
+  `results/moderator_results.json`.
+
+### Caso 4 — Piscina de reator de pesquisa tipo TRIGA (`cases/pool_triga.py`)
+
+* **Descrição:** corte vertical de uma piscina retangular com o núcleo (bloco
+  poroso aquecido) perto do fundo. A água aquecida sobe como pluma e se acumula no
+  topo (estratificação). Um circuito de resfriamento aspira água quente perto da
+  superfície e devolve água fria por um retorno lateral. Três cenários
+  transientes: `operacao` (potência nominal, circuito ligado), `desligamento`
+  (calor de decaimento, circuito ligado) e `perda_resfriamento` (calor de
+  decaimento, circuito desligado). Os dois últimos partem do estado final da operação.
+* **Caso físico:** termo-hidráulica da piscina de um reator de pesquisa tipo TRIGA
+  (por exemplo, o IPR-R1, estudado pelo grupo de Ramajo): pluma térmica do núcleo
+  resfriado por convecção natural, estratificação e remoção do calor de
+  decaimento após o desligamento, com e sem o circuito de resfriamento.
+  O caso é 2D, laminar e qualitativo.
+* **Referências:** a escala de pluma térmica plana,
+  `U = (gβP'/(ρ c_p))^(1/3)` (Bejan, *Convection Heat Transfer*); a correlação de
+  Way–Wigner para o calor de decaimento,
+  `P/P₀ = 0,0622 [t^−0,2 − (t + T_op)^−0,2]` (aproximada; para análise real use
+  ANS-5.1); e o modelo de Darcy para o núcleo poroso. A motivação vem dos
+  trabalhos do grupo de Ramajo sobre o TRIGA IPR-R1 (ver "Trabalhos que inspiraram o código").
+* **Domínio:** retângulo `W × 2W` (`W = 1`), malha 64 × 128. Escalas: `W`, `U` da
+  pluma, `t_ref = W/U` e `ΔT_ref = P'/(ρ c_p U W)`, o que dá empuxo `b = 1`.
+  Parâmetros: `Re = U W/ν = 500`, `Pr = 6`, `Da = K/W² = 1e-3`. Regiões: núcleo
+  `[0,35; 0,65] × [0,15; 0,40]`, tomada `[0,90; 0,98] × [1,60; 1,70]` e retorno
+  `[0,02; 0,10] × [0,55; 0,65]`. Condição inicial: repouso com `T* = 0`
+  (operação) ou o estado final da operação (os outros dois cenários).
+
+  ![Domínio da piscina](results/pool_operacao_n64/01_dominio.png)
+
+  | fronteira / região | velocidade | temperatura / calor |
+  |---|---|---|
+  | paredes laterais e fundo | `u = v = 0` (`Parede()`) | adiabática |
+  | superfície livre (topo) | `v = 0`, `∂u/∂y = 0` (`Simetria()`) | adiabática |
+  | núcleo (meio poroso) | arrasto de Darcy `−(ν/K) u` | fonte uniforme: potência 1 × fração do cenário (1 ou Way–Wigner) |
+  | tomada do circuito | sumidouro de massa `−Q`, `Q = 1/4` | o fluido sai com a `T` local |
+  | retorno do circuito | fonte de massa `+Q`, jato horizontal `u_in = Q/h = 2,5` | `T_in = 0` |
+
+  Em `perda_resfriamento` a tomada e o retorno ficam desligados. No decaimento,
+  `t = 10 s` no início e cada unidade de `t*` vale 30 s físicos (`T_op = 1e7 s`).
+
+* **Grandezas calculadas:** campos de `T*`, `u`, `v` e `p` e linhas de corrente;
+  históricos de `T*máx`, `T*` médio, `T*` no topo e no fundo (médias nos 10%
+  superiores e inferiores da altura), **estratificação** (`T*topo − T*fundo`),
+  `T*máx` no núcleo, `|u|máx` e fração da potência `P/P₀`; perfis horizontais
+  médios de `T*` (perfil vertical de estratificação); desbalanço global de
+  energia / potência nominal; passos de tempo e iterações por passo; resíduos.
+
 ## O solver (`nuclear_cfd/`): volumes finitos SIMPLEC
 
 O solver é um **método de volumes finitos tradicional** com a mesma formulação do
@@ -356,4 +514,11 @@ O tutorial em LaTeX está em `docs/tutorial/tutorial.tex`, com o PDF compilado e
 
 ```bash
 cd docs/tutorial && python make_results_table.py && pdflatex tutorial.tex && pdflatex tutorial.tex
+```
+
+A descrição dos casos (caso físico, referência, domínio, condições de contorno e
+grandezas calculadas) está em `docs/casos/casos.pdf`. Para recompilar:
+
+```bash
+cd docs/casos && pdflatex casos.tex && pdflatex casos.tex
 ```

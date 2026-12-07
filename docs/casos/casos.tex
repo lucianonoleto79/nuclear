@@ -1,0 +1,386 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\sloppy
+
+\graphicspath{{../../results/}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\campo}[1]{\par\medskip\noindent\textbf{#1}\quad}
+
+\title{\textbf{nuclear\_cfd}\\[4pt]
+\large Descrição dos casos simulados:\\
+caso físico, referência, domínio, condições de contorno e grandezas calculadas}
+\author{Repositório \texttt{lucianonoleto79/nuclear}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Este documento descreve os quatro casos simulados com o \texttt{nuclear\_cfd},
+um código 2D de volumes finitos (SIMPLEC) em Python. Os dois primeiros
+(cavidade com tampa deslizante e cavidade diferencialmente aquecida) verificam o
+solver contra soluções de referência da literatura. Os dois últimos (tanque
+moderador de um PHWR e piscina de um reator tipo TRIGA) são aplicações
+qualitativas à termo-hidráulica nuclear. Cada caso traz a descrição, o caso
+físico, a referência usada, o domínio com as condições de contorno e as
+grandezas calculadas. O método numérico está descrito no tutorial
+(\texttt{docs/tutorial/tutorial.pdf}).
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Equações comuns a todos os casos}
+
+Todos os casos resolvem as equações de Navier--Stokes incompressíveis em 2D, na
+forma adimensional, com a equação da energia e o empuxo de Boussinesq quando há
+temperatura:
+\begin{align}
+\frac{\partial \mathbf u}{\partial t} + \mathbf u\cdot\nabla\mathbf u &=
+  -\nabla p + \nu^*\nabla^2\mathbf u + b\,T^*\,\hat{\mathbf e}_y
+  - D\,\mathbf u + s_{\text{in}}(\mathbf u_{\text{in}}-\mathbf u),\\
+\nabla\cdot\mathbf u &= s,\\
+\frac{\partial T^*}{\partial t} + \nabla\cdot(\mathbf u T^*) &=
+  \nabla\cdot(\alpha^*\nabla T^*) + q + s_{\text{in}}T_{\text{in}} - s_{\text{out}}T^*.
+\end{align}
+Aqui $\nu^*$ e $\alpha^*$ são a viscosidade e a difusividade adimensionais, $b$ é
+o coeficiente de empuxo, $D$ é o arrasto de Darcy (meio poroso), $s$ é a fonte
+(ou sumidouro) de massa dos bocais e $q$ é a fonte de calor. Cada caso fixa esses
+coeficientes a partir dos seus números adimensionais. Em todos os casos a pressão
+tem $\partial p'/\partial n=0$ nas paredes e o nível de $p$ é fixado numa célula.
+
+%======================================================================
+\section{Caso 1 --- Cavidade com tampa deslizante}\label{sec:lid}
+
+\campo{Script:} \texttt{cases/lid\_driven\_cavity.py}
+
+\campo{Descrição.} Cavidade quadrada fechada, cheia de fluido, cuja tampa se
+move com velocidade constante e arrasta o fluido. Forma-se um vórtice principal
+no centro e vórtices secundários nos cantos de baixo. Escoamento isotérmico, em
+regime permanente.
+
+\campo{Caso físico.} Escoamento viscoso recirculante dirigido por cisalhamento.
+É o problema-padrão de verificação da equação de quantidade de movimento e do
+acoplamento pressão--velocidade (SIMPLEC). Não representa um componente nuclear.
+
+\campo{Referência.} Ghia, Ghia e Shin~\cite{ghia1982}: perfil de $u$ na linha
+central vertical ($x=0{,}5$) para $\mathrm{Re}=100$ e $400$.
+
+\campo{Domínio e parâmetros.} Quadrado $L\times L$ com $L=1$, $U_{\text{tampa}}=1$
+e $\rho=1$; logo $\nu^*=1/\mathrm{Re}$, com $\mathrm{Re}=UL/\nu$. Rodadas:
+$\mathrm{Re}=100$ (malha $64^2$) e $\mathrm{Re}=400$ (malha $128^2$). Condição
+inicial: fluido em repouso. Regime permanente até que todos os resíduos
+normalizados fiquem abaixo de $10^{-6}$.
+
+\begin{table}[H]\centering
+\caption{Condições de contorno da cavidade com tampa.}
+\begin{tabularx}{0.85\textwidth}{lYc}
+\toprule
+fronteira & velocidade & temperatura\\
+\midrule
+tampa ($y=1$) & $u=1$, $v=0$ & ---\\
+paredes laterais e fundo & $u=v=0$ (não deslizamento) & ---\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{lid_Re100_n64/01_dominio.png}
+\caption{Domínio e condições de contorno da cavidade com tampa
+($\mathrm{Re}=100$), como gravados pelo próprio caso.}
+\end{figure}
+
+\campo{Grandezas calculadas.}
+\begin{itemize}
+\item campos de $u$, $v$, $p$ e $|\mathbf u|$;
+\item função de corrente $\psi$ e seu mínimo $\psi_{\min}$ (intensidade do
+  vórtice principal);
+\item perfil de $u$ em $x=0{,}5$ e erro máximo em relação a Ghia et al.;
+\item divergência discreta máxima, $\max|\nabla\cdot\mathbf u|$;
+\item resíduos normalizados (x-mom, y-mom, continuidade) por iteração, número de
+  iterações e tempo de CPU.
+\end{itemize}
+
+%======================================================================
+\section{Caso 2 --- Cavidade diferencialmente aquecida}\label{sec:heated}
+
+\campo{Script:} \texttt{cases/heated\_cavity.py}
+
+\campo{Descrição.} Cavidade quadrada fechada com uma parede vertical quente e a
+oposta fria; o topo e o fundo são isolados. O fluido sobe junto à parede quente e
+desce junto à fria, formando uma célula de convecção natural. Regime permanente.
+
+\campo{Caso físico.} Convecção natural em cavidade fechada, o mecanismo que
+domina o resfriamento passivo, as piscinas e o tanque moderador. Verifica a
+equação da energia, o acoplamento com o empuxo de Boussinesq e o cálculo do
+fluxo de calor na parede.
+
+\campo{Referência.} De Vahl Davis~\cite{devahldavis1983}: solução de referência
+(\emph{benchmark}) com o número de Nusselt médio para
+$\mathrm{Ra}=10^3$ a $10^6$ e $\mathrm{Pr}=0{,}71$.
+
+\campo{Domínio e parâmetros.} Quadrado $L\times L$. As escalas são $L$, $\alpha/L$
+e $T^*=(T-T_m)/(T_q-T_f)\in[-0{,}5;\,0{,}5]$, de modo que
+\[
+\nu^*=\mathrm{Pr},\qquad \alpha^*=1,\qquad b=\mathrm{Ra}\,\mathrm{Pr},\qquad
+\mathrm{Ra}=\frac{g\beta(T_q-T_f)L^3}{\nu\alpha}.
+\]
+Rodadas: $\mathrm{Ra}=10^3,10^4,10^5$ (malha $64^2$) e $10^6$ (malha $128^2$),
+todas com $\mathrm{Pr}=0{,}71$ (ar). Regime permanente com tolerância $10^{-6}$.
+
+\begin{table}[H]\centering
+\caption{Condições de contorno da cavidade aquecida.}
+\begin{tabularx}{0.85\textwidth}{lYY}
+\toprule
+fronteira & velocidade & temperatura\\
+\midrule
+parede quente ($x=0$) & $u=v=0$ & $T^*=+0{,}5$\\
+parede fria ($x=1$) & $u=v=0$ & $T^*=-0{,}5$\\
+topo e fundo & $u=v=0$ & adiabática ($\partial T^*/\partial n=0$)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{heated_Ra1e+05_n64/01_dominio.png}
+\caption{Domínio e condições de contorno da cavidade aquecida
+($\mathrm{Ra}=10^5$).}
+\end{figure}
+
+\campo{Grandezas calculadas.}
+\begin{itemize}
+\item campos de $T^*$, $u$, $v$ e $p$; isotermas;
+\item função de corrente $\psi$ e $|\psi|_{\max}$;
+\item \textbf{número de Nusselt médio} na parede quente,
+  $\mathrm{Nu}=-\int_0^1 \partial T^*/\partial x\,\big|_{x=0}\,dy$, com a
+  derivada de 2ª ordem calculada a partir do valor da parede e dos dois primeiros
+  centros de volume, e seu erro relativo em relação a de Vahl Davis;
+\item $\max|\nabla\cdot\mathbf u|$ e os resíduos (x-mom, y-mom, continuidade,
+  energia).
+\end{itemize}
+
+%======================================================================
+\section{Caso 3 --- Tanque moderador de um PHWR}\label{sec:moderador}
+
+\campo{Script:} \texttt{cases/moderator\_tank.py} (montagem em
+\texttt{nuclear\_cfd/moderator.py})
+
+\campo{Descrição.} Seção transversal circular do tanque moderador (calandria),
+atravessada por uma rede quadrada de canais de refrigerante. O moderador é
+aquecido no próprio volume e pelos canais, e é resfriado por um circuito externo
+que reinjeta água fria por dois bocais laterais (jatos verticais para cima) e a
+retira por uma saída no fundo. O escoamento resulta da competição entre os jatos
+(convecção forçada) e o empuxo (convecção natural). Simulação transiente.
+
+\campo{Caso físico.} Termo-hidráulica do moderador de água pesada de um reator
+PHWR (tipo CANDU/Atucha). A questão de segurança é a formação de pontos quentes
+(perda local de subresfriamento do moderador) em função do número de
+Richardson. A geometria é genérica, não a de uma usina real. O caso é 2D, laminar
+e \emph{qualitativo}: os Re e Ra reais são ordens de grandeza maiores e o
+escoamento real é turbulento e 3D.
+
+\campo{Referência.} Corzo, Ramajo e Nigro~\cite{corzo}: CFD do tanque moderador
+de um PHWR, com aquecimento pela termalização de nêutrons e pelos canais,
+competição entre jatos e empuxo e validação da aproximação de Boussinesq em
+Rayleigh alto.
+
+\campo{Domínio e parâmetros.} Disco de raio $R=1$ dentro de uma caixa
+computacional $2{,}16\times2{,}16$ (as células fora do disco ficam inativas),
+malha $128^2$. As escalas são $R$, a velocidade do jato $U_j$ e
+\[
+T^*=\frac{T-T_{\text{in}}}{\Delta T_{\text{ref}}},\qquad
+\Delta T_{\text{ref}}=\frac{P}{\rho c_p Q},
+\]
+de modo que a temperatura de mistura na saída tende a $T^*=1$ em regime. Os
+parâmetros são
+\[
+\mathrm{Re}=\frac{U_jR}{\nu}=200,\qquad \mathrm{Pr}=3,\qquad
+\mathrm{Ri}=\frac{g\beta\Delta T_{\text{ref}}R}{U_j^2}\in\{0{,}1;\,1;\,10\},
+\]
+com $\nu^*=1/\mathrm{Re}$, $\alpha^*=1/(\mathrm{Re\,Pr})$ e $b=\mathrm{Ri}$.
+Geometria: 52 canais de raio 0,045 numa rede quadrada de passo 0,20, contidos no
+núcleo $r<R_c=0{,}85$; bocais circulares de largura 0,10 encostados na parede,
+centrados em $x=\pm0{,}925$, $y=0$; saída de raio 0,08 centrada em $y=-0{,}9$.
+Condição inicial: repouso com $T^*=0$. Euler implícito com CFL $=2$
+($\Delta t\le0{,}1$), até 20 iterações SIMPLEC por passo; $t^*$ final de 150
+($\mathrm{Ri}=0{,}1$) ou 600 ($\mathrm{Ri}=1$ e 10).
+
+\begin{table}[H]\centering
+\caption{Condições de contorno e fontes do tanque moderador.}
+\begin{tabularx}{\textwidth}{lYY}
+\toprule
+fronteira / região & velocidade & temperatura / calor\\
+\midrule
+parede do tanque ($r=R$) & não deslizamento (parede em escada: faces vizinhas a
+células sólidas com velocidade nula) & adiabática\\
+canais de refrigerante (52) & sólidos, $u=v=0$ & conduzem calor; recebem 10\% da
+potência como fonte uniforme\\
+núcleo ($r<R_c$) & fluido & 90\% da potência no moderador, perfil
+$J_0(2{,}405\,r/R_c)$\\
+bocais de injeção (2) & fonte de massa $Q=0{,}1$ cada, jato com $|\mathbf u|=1$ a
+$90^\circ$ (para cima) & $T_{\text{in}}=0$\\
+saída (fundo) & sumidouro de massa $-0{,}2$ & o fluido sai com a $T^*$ local\\
+exterior do tanque & células inativas, $u=v=0$ & fora do domínio térmico\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\noindent A potência total adimensional é $P=0{,}2$, igual à vazão total, e o
+empuxo atua na direção $+y$ ($\mathbf g=-g\,\hat{\mathbf e}_y$).
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{moderator_Ri1_n128/01_dominio.png}
+\caption{Domínio e condições de contorno do tanque moderador
+($\mathrm{Ri}=1$).}
+\end{figure}
+
+\campo{Grandezas calculadas.}
+\begin{itemize}
+\item campos de $T^*$, $u$, $v$ e $p$ e linhas de corrente;
+\item históricos no tempo de $T^*_{\max}$, $T^*$ médio do moderador e $T^*$ de
+  mistura na saída;
+\item médias de $T^*_{\max}$ e de $T^*$ de saída e amplitude de oscilação de
+  $T^*_{\max}$ na janela final (últimos 20\% da simulação);
+\item calor removido pela saída dividido pela potência;
+\item desbalanço global de energia dividido pela potência (conservação);
+\item $\max|\nabla\cdot\mathbf u|$, número de passos de tempo, iterações
+  SIMPLEC por passo e resíduos (x-mom, y-mom, continuidade, energia).
+\end{itemize}
+A tabela com todos os valores de Ri fica em \texttt{results/moderator\_results.json}.
+
+%======================================================================
+\section{Caso 4 --- Piscina de reator de pesquisa tipo TRIGA}\label{sec:piscina}
+
+\campo{Script:} \texttt{cases/pool\_triga.py} (montagem em
+\texttt{nuclear\_cfd/pool.py})
+
+\campo{Descrição.} Corte vertical de uma piscina retangular com o núcleo (bloco
+poroso aquecido) perto do fundo. A água aquecida sobe como uma pluma térmica e se
+acumula no topo (estratificação). Um circuito de resfriamento aspira água quente
+perto da superfície e devolve água fria por um retorno lateral. Há três cenários
+transientes:
+\begin{itemize}
+\item \texttt{operacao}: potência nominal, circuito ligado;
+\item \texttt{desligamento}: calor de decaimento, circuito ligado;
+\item \texttt{perda\_resfriamento}: calor de decaimento, circuito desligado.
+\end{itemize}
+Os dois últimos partem do estado final da operação.
+
+\campo{Caso físico.} Termo-hidráulica da piscina de um reator de pesquisa tipo
+TRIGA (por exemplo, o IPR-R1, estudado pelo grupo de Ramajo): pluma térmica do
+núcleo resfriado por convecção natural, estratificação e remoção do calor de
+decaimento após o desligamento, com e sem o circuito de resfriamento. O caso é
+2D, laminar e \emph{qualitativo}.
+
+\campo{Referências.} A escala de velocidade é a da pluma térmica plana,
+$U=(g\beta P'/\rho c_p)^{1/3}$~\cite{bejan}. O calor de decaimento segue a
+correlação de Way--Wigner~\cite{waywigner},
+\[
+\frac{P}{P_0}=0{,}0622\left[t^{-0{,}2}-(t+T_{\text{op}})^{-0{,}2}\right],
+\]
+com $t$ em segundos desde o desligamento e $T_{\text{op}}$ o tempo de operação.
+A correlação é aproximada; para análise real use a norma ANS-5.1. O núcleo é
+modelado como meio poroso com arrasto de Darcy. A motivação vem dos trabalhos do
+grupo de Ramajo sobre o TRIGA IPR-R1.
+
+\campo{Domínio e parâmetros.} Retângulo $W\times2W$ com $W=1$, malha
+$64\times128$. As escalas são $W$, a velocidade de pluma $U$,
+$t_{\text{ref}}=W/U$ e $\Delta T_{\text{ref}}=P'/(\rho c_pUW)$, o que dá empuxo
+$b=1$. Os parâmetros são
+\[
+\mathrm{Re}=\frac{UW}{\nu}=500,\qquad \mathrm{Pr}=6,\qquad
+\mathrm{Da}=\frac{K}{W^2}=10^{-3},
+\]
+com $\nu^*=1/\mathrm{Re}$, $\alpha^*=1/(\mathrm{Re\,Pr})$ e
+$D=\nu^*/\mathrm{Da}$ no núcleo. Regiões: núcleo
+$[0{,}35;\,0{,}65]\times[0{,}15;\,0{,}40]$, tomada
+$[0{,}90;\,0{,}98]\times[1{,}60;\,1{,}70]$ e retorno
+$[0{,}02;\,0{,}10]\times[0{,}55;\,0{,}65]$. O circuito tem vazão $Q=1/4$, ou
+seja, aquece o fluido $\Delta T^*=4$ à potência nominal. No decaimento,
+$t=10$~s no início, cada unidade de $t^*$ vale 30~s físicos e
+$T_{\text{op}}=10^7$~s. Condição inicial: repouso com $T^*=0$ (operação) ou o
+estado final da operação (os outros cenários). Euler implícito com CFL $=2$
+($\Delta t\le0{,}5$) até $t^*=150$.
+
+\begin{table}[H]\centering
+\caption{Condições de contorno e fontes da piscina.}
+\begin{tabularx}{\textwidth}{lYY}
+\toprule
+fronteira / região & velocidade & temperatura / calor\\
+\midrule
+paredes laterais e fundo & $u=v=0$ (não deslizamento) & adiabática\\
+superfície livre (topo) & simetria: $v=0$, $\partial u/\partial y=0$ & adiabática\\
+núcleo (meio poroso) & arrasto de Darcy $-(\nu/K)\,\mathbf u$ & fonte uniforme de
+potência $1\times$ fração do cenário (1 ou Way--Wigner)\\
+tomada do circuito & sumidouro de massa $-Q$ & o fluido sai com a $T^*$ local\\
+retorno do circuito & fonte de massa $+Q$, jato horizontal
+$u_{\text{in}}=Q/h=2{,}5$ & $T_{\text{in}}=0$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\noindent No cenário \texttt{perda\_resfriamento} a tomada e o retorno ficam
+desligados.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.9\textwidth]{pool_operacao_n64/01_dominio.png}
+\caption{Domínio e condições de contorno da piscina (cenário de operação).}
+\end{figure}
+
+\campo{Grandezas calculadas.}
+\begin{itemize}
+\item campos de $T^*$, $u$, $v$ e $p$ e linhas de corrente;
+\item históricos de $T^*_{\max}$, $T^*$ médio, $T^*$ no topo e no fundo (médias
+  nos 10\% superiores e inferiores da altura) e $T^*_{\max}$ no núcleo;
+\item \textbf{estratificação}, definida como $T^*_{\text{topo}}-T^*_{\text{fundo}}$;
+\item velocidade máxima $|\mathbf u|_{\max}$ e fração da potência $P/P_0$ no tempo;
+\item perfis horizontais médios de $T^*$ ao longo da altura (perfil de
+  estratificação);
+\item desbalanço global de energia dividido pela potência nominal, passos de
+  tempo, iterações por passo e resíduos.
+\end{itemize}
+
+%======================================================================
+\section{Resumo}
+
+\begin{table}[H]\centering
+\small
+\begin{tabularx}{\textwidth}{lYYY}
+\toprule
+caso & parâmetros & referência & grandeza principal\\
+\midrule
+cavidade com tampa & $\mathrm{Re}=100,\,400$ & Ghia et al.\ (1982) & perfil de $u$, $\psi_{\min}$\\
+cavidade aquecida & $\mathrm{Ra}=10^3$--$10^6$, $\mathrm{Pr}=0{,}71$ & de Vahl Davis (1983) & $\mathrm{Nu}$ médio\\
+tanque moderador & $\mathrm{Re}=200$, $\mathrm{Pr}=3$, $\mathrm{Ri}=0{,}1$--$10$ & Corzo, Ramajo e Nigro (2015--2016) & $T^*_{\max}$, $T^*$ de saída\\
+piscina TRIGA & $\mathrm{Re}=500$, $\mathrm{Pr}=6$, $\mathrm{Da}=10^{-3}$ & pluma plana, Way--Wigner & $T^*$ médio, estratificação\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{thebibliography}{9}
+\bibitem{ghia1982} U.~Ghia, K.~N.~Ghia, C.~T.~Shin. High-Re solutions for
+  incompressible flow using the Navier--Stokes equations and a multigrid method.
+  \emph{Journal of Computational Physics} 48 (1982) 387--411.
+\bibitem{devahldavis1983} G.~de Vahl Davis. Natural convection of air in a square
+  cavity: a bench mark numerical solution. \emph{International Journal for
+  Numerical Methods in Fluids} 3 (1983) 249--264.
+\bibitem{corzo} S.~F.~Corzo, D.~E.~Ramajo, N.~M.~Nigro. Estudos de CFD do tanque
+  moderador de PHWR, \emph{Applied Thermal Engineering} (2015 e 2016); registro
+  \url{https://ri.conicet.gov.ar/handle/11336/38227}.
+\bibitem{bejan} A.~Bejan. \emph{Convection Heat Transfer}. Wiley (várias edições).
+\bibitem{waywigner} K.~Way, E.~P.~Wigner. The rate of decay of fission products.
+  \emph{Physical Review} 73 (1948) 1318--1330.
+\end{thebibliography}
+\noindent\small\emph{Nota:} os dados bibliográficos foram escritos de memória e
+devem ser conferidos nas fontes antes de uma citação formal.
+
+\end{document}

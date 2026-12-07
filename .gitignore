@@ -14,3 +14,7 @@ docs/tutorial/*.lof
 results/*/checkpoint.pkl
 results/*/checkpoint.tmp
 results/*/PARAR
+docs/casos/*.aux
+docs/casos/*.log
+docs/casos/*.toc
+docs/casos/*.out
